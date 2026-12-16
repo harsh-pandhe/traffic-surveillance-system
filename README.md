@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="docs/assets/hero_bento.png" alt="Traffic Surveillance System — YOLOv8 + DeepSORT Risk Analytics" width="100%" />
+</div>
+
 # Adaptive Spatio-Temporal Traffic Surveillance
 
 Granular Helmet Compliance · Multi-Frame Wheel-Count Classification · Real-Time Risk Indexing.
