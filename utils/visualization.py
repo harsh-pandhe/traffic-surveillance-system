@@ -58,11 +58,20 @@ def draw_helmet_detections(frame: np.ndarray, detections) -> np.ndarray:
 
 def draw_track(frame: np.ndarray, bbox: List[float], track_id: int,
                wheel_name: str, global_id: Optional[int] = None,
-               risk_level: Optional[str] = None) -> np.ndarray:
-    """Draw a tracked vehicle box with ID + wheel class + optional risk tint."""
-    color = LEVEL_COLORS.get(risk_level, (200, 200, 200))
+               risk_level: Optional[str] = None,
+               helmet_status: Optional[str] = None) -> np.ndarray:
+    """Draw a tracked vehicle box with ID + wheel class + optional helmet status."""
+    if helmet_status == "YES":
+        color = (0, 180, 0)
+        suffix = " | Helmet: YES"
+    elif helmet_status == "NO":
+        color = (0, 0, 220)
+        suffix = " | Helmet: NO"
+    else:
+        color = LEVEL_COLORS.get(risk_level, (200, 140, 40))
+        suffix = ""
     gid = f" G{global_id}" if global_id is not None else ""
-    draw_box(frame, bbox, f"ID{track_id}{gid} {wheel_name}", color)
+    draw_box(frame, bbox, f"ID{track_id}{gid} {wheel_name}{suffix}", color)
     return frame
 
 

@@ -41,6 +41,7 @@ from utils import visualization as viz
 from src.preprocessing.scene_classifier import SceneClassifier
 from src.preprocessing.enhancements import FrameEnhancer
 from src.models.helmet_detector import HelmetDetector
+from src.models.vehicle_detector import VehicleDetector, bbox_iou
 from src.models.benchmark_classifier import WheelClassifier, WHEEL_CLASS_NAMES
 from src.tracking.deepsort_tracker import VehicleTracker
 from src.tracking.multi_camera_reid import VehicleReID
@@ -60,6 +61,7 @@ class SurveillancePipeline:
         # falls back to the rule-based one if no model file is present.
         self.scene = self._build_scene_classifier()
         self.enhancer = FrameEnhancer(self.cfg)
+        self.vehicles = VehicleDetector(self.cfg)
         self.helmet = HelmetDetector(self.cfg)
         self.wheels = WheelClassifier(self.cfg)
         self.tracker = VehicleTracker(self.cfg)
@@ -100,12 +102,31 @@ class SurveillancePipeline:
     # ------------------------------------------------------------------ #
     @staticmethod
     def _bbox_center_in(outer: List[float], inner: List[float]) -> bool:
-        """True if inner's box center falls within outer -- used to associate
-        a rider detection with the vehicle track it is riding on."""
+        """True if inner's box center falls within outer (with a small headroom
+        margin above the vehicle box so a rider's helmeted head is still
+        associated with their 2-wheeler, while standalone pedestrians are not)."""
         ox1, oy1, ox2, oy2 = outer
+        ow = max(0.0, ox2 - ox1)
+        oh = max(0.0, oy2 - oy1)
         icx = (inner[0] + inner[2]) / 2.0
         icy = (inner[1] + inner[3]) / 2.0
-        return ox1 <= icx <= ox2 and oy1 <= icy <= oy2
+        return (
+            (ox1 - 0.10 * ow) <= icx <= (ox2 + 0.10 * ow)
+            and (oy1 - 0.25 * oh) <= icy <= oy2
+        )
+
+    # ------------------------------------------------------------------ #
+    def _collect_vehicle_boxes(self, enhanced: np.ndarray,
+                               bike_dets) -> List[Tuple[List[float], float]]:
+        """Combine COCO vehicle detections (all wheel classes) with any
+        unmatched Bike boxes from HelmetDetector."""
+        combined: List[Tuple[List[float], float]] = [
+            (v.bbox, v.conf) for v in self.vehicles.detect(enhanced)
+        ]
+        for b in bike_dets:
+            if not any(bbox_iou(b.bbox, vb) >= 0.35 for vb, _ in combined):
+                combined.append((b.bbox, b.conf))
+        return combined
 
     # ------------------------------------------------------------------ #
     def process_frame(self, frame: np.ndarray, frame_idx: int) -> np.ndarray:
@@ -115,24 +136,25 @@ class SurveillancePipeline:
         scene_res = self.scene.classify(frame)
         enhanced = self.enhancer.enhance(frame, scene_res.label)
 
-        # --- Phase 2: single detector call yields vehicles + riders together ---
+        # --- Phase 2: detect all vehicles + rider helmet statuses ---
         dets = self.helmet.detect(enhanced)
-        vehicle_dets = [d for d in dets if d.is_vehicle]
+        bike_dets = [d for d in dets if d.is_vehicle]
         rider_dets = [d for d in dets if d.is_rider]
+        vehicle_boxes = self._collect_vehicle_boxes(enhanced, bike_dets)
 
-        # --- Phase 3: track the VEHICLE boxes (not rider boxes) ---
-        # Wheel-count classification has to run per-frame, before the box is
-        # handed to the tracker, since the tracker's vote buffer only smooths
-        # a classification already made -- it cannot classify after the fact.
+        # --- Phase 3: track the VEHICLE boxes (not raw rider/pedestrian boxes) ---
         track_inputs: List[Tuple[List[float], float, int]] = []
-        for d in vehicle_dets:
-            crop = self._crop(enhanced, d.bbox)
+        for bbox, conf in vehicle_boxes:
+            crop = self._crop(enhanced, bbox)
             wp = self.wheels.classify_one(crop)
-            track_inputs.append((d.bbox, d.conf, wp.cls_id))
+            track_inputs.append((bbox, conf, wp.cls_id))
 
         tracks = self.tracker.update(enhanced, track_inputs)
 
-        annotated = viz.draw_helmet_detections(enhanced, dets)
+        # Start from the enhanced frame (never draw raw unmatched rider_dets,
+        # which would label standalone pedestrians as "Driver With Helmet").
+        annotated = enhanced.copy()
+        matched_riders = []
 
         # Aggregate scene-level risk from worst per-track risk.
         worst = None
@@ -145,14 +167,16 @@ class SurveillancePipeline:
             wheel_name = WHEEL_CLASS_NAMES.get(wheel_cls, "?")
 
             # --- Helmet compliance is only checked within 2-wheeler tracks ---
-            # (the taxonomy this detector was trained on -- driver/passenger x
-            # helmet-status -- only applies to motorcycles in the first place).
+            helmet_status = None
             if wheel_cls == 0:
                 vehicle_riders = [
                     d for d in rider_dets if self._bbox_center_in(tr.bbox, d.bbox)
                 ]
+                matched_riders.extend(vehicle_riders)
                 helmet_violations = self.helmet.count_violations(vehicle_riders)
                 rider_count = self.helmet.count_riders(vehicle_riders)
+                if vehicle_riders:
+                    helmet_status = "NO" if helmet_violations > 0 else "YES"
             else:
                 helmet_violations = 0
                 rider_count = 0
@@ -178,12 +202,14 @@ class SurveillancePipeline:
 
             annotated = viz.draw_track(
                 annotated, tr.bbox, tr.track_id, wheel_name,
-                global_id=global_id, risk_level=r.level,
+                global_id=global_id,
+                risk_level=r.level if self.cfg["runtime"].get("show_risk_banner", False) else None,
+                helmet_status=helmet_status,
             )
 
-        # --- Phase 3: demographics for exposed-face riders ---
+        # --- Phase 3: demographics for exposed-face riders on 2-wheelers ---
         if self.demographics.enabled:
-            for d in dets:
+            for d in matched_riders:
                 if d.face_exposed:
                     face = self.demographics.crop_face_region(enhanced, d.bbox)
                     demo = self.demographics.estimate(face)
@@ -192,7 +218,7 @@ class SurveillancePipeline:
         # --- overlays ---
         latency_ms = self.meter.stop()
         sysm = system_stats()
-        if worst is not None:
+        if worst is not None and self.cfg["runtime"].get("show_risk_banner", False):
             annotated = viz.draw_risk_banner(
                 annotated, worst.level, worst.score, worst.reasons
             )

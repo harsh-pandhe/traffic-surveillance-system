@@ -69,6 +69,14 @@ enhancements:
 # --------------------------------------------------------------------------
 # Phase 2: Detection / classification models
 # --------------------------------------------------------------------------
+vehicle_detector:
+  enabled: true
+  weights: "yolov8n.pt"                 # COCO detector for all road vehicles
+  conf_threshold: 0.35
+  iou_threshold: 0.5
+  imgsz: 640
+  coco_vehicle_classes: [1, 2, 3, 5, 7] # bicycle, car, motorcycle, bus, truck
+
 helmet_detector:
   weights: "weights/helmet_yolov8.pt"   # fine-tuned 7-class model
   fallback_weights: "yolov8n.pt"        # auto-downloaded if custom missing
@@ -172,3 +180,4 @@ runtime:
   target_fps: 15
   save_annotated: true
   show_window: false                    # set true for local cv2.imshow preview
+  show_risk_banner: false               # focus video on wheel class + Helmet Yes/No
