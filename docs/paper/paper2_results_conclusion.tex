@@ -11,6 +11,7 @@
 \usepackage{titlesec}
 \usepackage{url}
 \usepackage{float}
+\usepackage{placeins}
 
 % IEEE-style section & subsection headings
 \renewcommand{\thesection}{\Roman{section}}
@@ -30,10 +31,10 @@
     \begin{center}
       {\LARGE\bfseries Scene-Adaptive Vehicle Classification and Two-Wheeler Helmet Compliance Detection on Commodity CPUs: Implementation and Empirical Evaluation\par}
       \vspace{0.8em}
-      {\large\bfseries Kiran Kamate\textsuperscript{1}, Shifali S. Doshi\textsuperscript{2}\par}
+      {\large\bfseries Shifali S. Doshi\textsuperscript{1}\par}
       \vspace{0.3em}
       {\small\itshape Department of Computer Science and Engineering, Walchand Institute of Technology, Solapur, Maharashtra, India\par}
-      {\small\itshape \textsuperscript{1}Corresponding Author \quad \textsuperscript{2}Project Guide\par}
+      {\small\itshape \textsuperscript{1}Corresponding Author\par}
     \end{center}
     \vspace{0.5em}
     \noindent\textbf{\textit{Abstract}---Automated traffic surveillance systems frequently report optimistic validation scores under clean daytime imagery while failing on real-world CCTV streams due to adverse weather, crop-split data leakage, pedestrian-to-rider confusion, occlusion flicker, and prohibitive CPU latency. This paper presents the full implementation and quantitative evaluation of a scene-adaptive vehicle classification and two-wheeler helmet compliance pipeline engineered for commodity CPU execution. Evaluated on held-out real imagery from DAWN, ExDark, COCO, AI City Track 5, and UA-DETRAC, the learned 15-feature Random Forest scene classifier achieves 79.1\% four-class accuracy (DAY, NIGHT, FOG, RAIN) against a 49.0\% rule-based baseline. Under a strict source-image-grouped, leakage-free split, three wheel-count architectures---SmallCNN (78.7\%), RTMDet-CSPNeXt (69.5\%), and ImageNet-pretrained YOLOv8-cls (86.1\%, selected)---are benchmarked across 2-wheeler, 3-wheeler, 4-wheeler, and 6+ wheeler classes. A seven-class YOLOv8n helmet detector gated strictly to tracked 2-wheelers attains 0.764 mAP@50 on held-out test images while eliminating standalone pedestrian false positives. Multi-frame majority voting over 22,480 UA-DETRAC vehicle crops reduces prediction flip-rate by 91.4\% under real occlusion. Finally, 30\% structured pruning with fine-tuning recovery and INT8 ONNX quantization compress deployed classifiers by 3.88$\times$ at 97.7\% accuracy retention, while strided batched inference processes a 30-second (900-frame) traffic video in under 2 minutes on CPU.}
@@ -345,22 +346,23 @@ To guide practical deployment, three concrete error modes observed during empiri
   \item \textbf{Wide-Angle CCTV Scale Sensitivity:} In high-angle $848\times478$ intersection footage, distant motorcycles occupy only 30--40 pixels vertically. While COCO vehicle detection still tracks them as \textit{2-Wheeler}, the helmet detector at $\text{conf}=0.35$ and $\text{imgsz}=640$ conservatively abstains rather than emitting false positives. Table~\ref{tab:deploy_profiles} summarizes recommended configuration profiles by camera geometry.
 \end{enumerate}
 
-\begin{table}[t]
+\begin{table}[htbp]
 \centering
 \caption{Recommended Deployment Profiles by Camera Geometry}
 \label{tab:deploy_profiles}
 \footnotesize
-\begin{tabular}{lccc}
+\begin{tabularx}{\columnwidth}{Xccc}
 \toprule
-\textbf{Camera Setup} & \textbf{Helmet Conf.} & \textbf{Detector Size} & \textbf{Frame Stride} \\
+\textbf{Camera Setup} & \textbf{Conf.} & \textbf{ImgSz} & \textbf{Stride} \\
 \midrule
 Close / Medium Junction & 0.35 & 640 & 3 \\
 Wide-Angle Overhead CCTV & 0.20 & 960 & 3 \\
 Low-Power Edge CPU & 0.35 & 416 & 4 \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
+\FloatBarrier
 \section{Conclusion}
 
 This paper presented the implementation and empirical evaluation of a scene-adaptive, CPU-optimized traffic surveillance pipeline for vehicle wheel-count classification and two-wheeler helmet compliance detection. Evaluated on real held-out benchmarks, the learned scene classifier improves weather recognition from 49.0\% to 79.1\%, ImageNet-pretrained YOLOv8-cls achieves 86.1\% wheel-count accuracy under a strict leakage-free split, and the 2-wheeler-gated YOLOv8n helmet detector attains 0.764 mAP@50 while completely eliminating pedestrian false alarms. Temporal majority voting reduces label flickering by 91.4\% across occluded tracks, and structured pruning with fine-tuning recovery plus ONNX export delivers up to 3.88$\times$ size reduction and 4.67$\times$ classifier speedup. End-to-end strided execution processes a 30-second CCTV video in 106.4 seconds on commodity CPU hardware, confirming practical viability for municipal deployment. Future work will expand passenger-helmet training samples to close the driver--passenger AP gap and incorporate automated night-time license-plate recognition.

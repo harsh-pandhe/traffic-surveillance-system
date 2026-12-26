@@ -13,6 +13,7 @@
 \usepackage{titlesec}
 \usepackage{url}
 \usepackage{float}
+\usepackage[section]{placeins}
 
 % IEEE-style section & subsection headings
 \renewcommand{\thesection}{\Roman{section}}
@@ -32,10 +33,10 @@
     \begin{center}
       {\LARGE\bfseries Adaptive Spatio-Temporal Traffic Surveillance for Vehicle Classification and Two-Wheeler Helmet Detection: A Survey and Proposed Architecture\par}
       \vspace{0.8em}
-      {\large\bfseries Kiran Kamate\textsuperscript{1}, Shifali S. Doshi\textsuperscript{2}\par}
+      {\large\bfseries Shifali S. Doshi\textsuperscript{1}\par}
       \vspace{0.3em}
       {\small\itshape Department of Computer Science and Engineering, Walchand Institute of Technology, Solapur, Maharashtra, India\par}
-      {\small\itshape \textsuperscript{1}Corresponding Author \quad \textsuperscript{2}Project Guide\par}
+      {\small\itshape \textsuperscript{1}Corresponding Author\par}
     \end{center}
     \vspace{0.5em}
     \noindent\textbf{\textit{Abstract}---Automated enforcement of traffic safety regulations---particularly two-wheeler helmet compliance and vehicle-type monitoring---remains predominantly manual despite the disproportionate fatality burden borne by motorized two-wheeler riders in urban road networks. Existing computer vision pipelines typically address a single sub-problem in isolation, assume clear daytime illumination, evaluate single-frame predictions that degrade under partial occlusion, or require dedicated GPU servers that are unavailable at municipal intersections. This paper presents a comprehensive problem formulation, an in-depth survey of fifteen foundational and recent works spanning vehicle classification, helmet detection, adverse-weather preprocessing, multi-object tracking, and neural network compression, and a unified end-to-end architecture tailored for commodity CPU deployment. The proposed architecture introduces a sequential four-stage pipeline: (1) a 15-feature Random Forest scene classifier paired with condition-specific adaptive enhancement (CLAHE for night, Dark Channel Prior dehazing for fog, and dehazing with non-local means denoising for rain); (2) multi-class road vehicle detection and tracking across frames; (3) wheel-count classification into 2-wheeler, 3-wheeler, 4-wheeler, and 6+ wheeler categories stabilized by temporal majority voting; and (4) granular driver-and-passenger helmet compliance detection strictly gated to tracked 2-wheelers to eliminate pedestrian false positives. Furthermore, structured pruning with fine-tuning recovery and INT8 quantization are integrated to satisfy real-time CPU throughput constraints. Comparative parameter tables against existing algorithms highlight the novelty and practical advantages of the proposed design.}
@@ -154,12 +155,12 @@ As illustrated in Fig.~\ref{fig:flowchart}, the pipeline ingests raw video frame
   \item \textbf{2-Wheeler-Gated Helmet Compliance:} A fine-tuned 7-class YOLOv8n helmet detector identifies riders (\textit{Driver With Helmet}, \textit{Driver Without Helmet}, \textit{Passenger With Helmet}, \textit{Passenger Without Helmet}, \textit{Driver}, \textit{Passenger}, \textit{Bike}). Crucially, rider detections are associated \textit{exclusively} with tracked \textit{2-Wheeler} bounding boxes (using center containment with a 25\% headroom margin for helmets). All unmatched pedestrian detections are discarded, and each 2-wheeler is annotated cleanly as \textbf{Helmet: YES} or \textbf{Helmet: NO}.
 \end{enumerate}
 
-\begin{figure}[t]
+\begin{figure}[htbp]
 \centering
 \begin{tikzpicture}[
-  node distance=0.45cm,
-  box/.style={rectangle, rounded corners=2pt, draw=black, thick, text width=5.6cm, align=center, font=\scriptsize, minimum height=0.55cm, fill=gray!8},
-  dec/.style={diamond, aspect=2.4, draw=black, thick, align=center, font=\scriptsize, inner sep=1pt, fill=blue!6},
+  node distance=0.40cm,
+  box/.style={rectangle, rounded corners=2pt, draw=black, thick, text width=4.9cm, align=center, font=\scriptsize, minimum height=0.50cm, fill=gray!8},
+  dec/.style={diamond, aspect=2.5, draw=black, thick, align=center, font=\scriptsize, inner sep=1pt, fill=blue!6},
   arrow/.style={-{Stealth[length=2mm]}, thick}
 ]
 \node[box, fill=yellow!18] (in) {Input Traffic Video Stream};
@@ -168,8 +169,8 @@ As illustrated in Fig.~\ref{fig:flowchart}, the pipeline ingests raw video frame
 \node[box, below=of scene] (enh) {Adaptive Enhancement\\(Pass-Through / CLAHE / DCP Dehaze / NLM)};
 \node[box, below=of enh] (det) {Multi-Class Vehicle Detection (YOLOv8n)\\+ Multi-Frame Tracking};
 \node[box, below=of det] (wheel) {Batched Wheel-Count Classification\\(2W / 3W / 4W / 6+W) + Temporal Voting};
-\node[dec, below=0.5cm of wheel] (gate) {Is Track a 2-Wheeler?};
-\node[box, below=0.55cm of gate, fill=green!10] (helm) {Check Driver \& Passenger Helmet Status\\Assign \textbf{Helmet: YES} or \textbf{Helmet: NO}};
+\node[dec, below=0.45cm of wheel] (gate) {Is Track 2-Wheeler?};
+\node[box, below=0.50cm of gate, fill=green!10] (helm) {Check Driver \& Passenger Helmet Status\\Assign \textbf{Helmet: YES} or \textbf{Helmet: NO}};
 \node[box, below=of helm] (out) {Annotated Output Video (Pedestrians Excluded)};
 
 \draw[arrow] (in) -- (frame);
@@ -180,41 +181,80 @@ As illustrated in Fig.~\ref{fig:flowchart}, the pipeline ingests raw video frame
 \draw[arrow] (wheel) -- (gate);
 \draw[arrow] (gate) -- node[right, font=\scriptsize] {Yes} (helm);
 \draw[arrow] (helm) -- (out);
-\draw[arrow] (gate.east) -- ++(0.9,0) node[above, font=\scriptsize, midway] {No (3W/4W/6+W)} |- (out.east);
+\draw[arrow] (gate.east) -- ++(1.45,0) node[above, font=\scriptsize, pos=0.45] {No} |- (out.east);
 \end{tikzpicture}
 \caption{End-to-end flowchart of the proposed scene-adaptive, 2-wheeler-gated traffic surveillance pipeline.}
 \label{fig:flowchart}
 \end{figure}
 
 \subsection{Data Flow and Behavioral Modeling}
-To formalize the modular boundaries between preprocessing, detection, tracking, and compliance verification, Fig.~\ref{fig:dfd0} presents the Level-0 Context Diagram, Fig.~\ref{fig:dfd1} depicts the Level-1 Data Flow Diagram (DFD), Fig.~\ref{fig:uml_act} illustrates the runtime decision and gating activity flow across weather conditions and vehicle wheel categories, and Fig.~\ref{fig:uml_seq} details the inter-module message sequence per video frame.
+To formalize the modular boundaries between preprocessing, detection, tracking, and compliance verification, Fig.~\ref{fig:dfd0} presents the Level-0 Context Diagram, Fig.~\ref{fig:dfd1} depicts the Level-1 Data Flow Diagram (DFD), and Fig.~\ref{fig:uml_act} illustrates the runtime activity flow across weather conditions and vehicle wheel categories.
 
-\begin{figure}[t]
+\begin{figure}[htbp]
 \centering
-\includegraphics[width=0.95\columnwidth]{../../outputs/thesis/dfd_level0.png}
-\caption{Level-0 Context Diagram defining external video inputs, configuration store, and annotated compliance outputs.}
+\begin{tikzpicture}[
+  ext/.style={rectangle, draw=black, thick, minimum width=2.0cm, minimum height=0.7cm, align=center, font=\scriptsize, fill=gray!10},
+  proc/.style={circle, draw=black, thick, minimum width=2.1cm, align=center, font=\scriptsize, fill=blue!8},
+  arrow/.style={-{Stealth[length=2mm]}, thick}
+]
+\node[proc] (sys) {Traffic\\Surveillance\\System};
+\node[ext, above left=0.7cm and 0.6cm of sys] (cam) {CCTV / Video\\Stream};
+\node[ext, above right=0.7cm and 0.6cm of sys] (cfg) {Config \&\\Weights};
+\node[ext, below=0.85cm of sys] (op) {Traffic Enforcement\\Display / Output Video};
+
+\draw[arrow] (cam) -- node[left, font=\scriptsize] {Raw Frames} (sys);
+\draw[arrow] (cfg) -- node[right, font=\scriptsize] {YAML / ONNX} (sys);
+\draw[arrow] (sys) -- node[right, font=\scriptsize] {2W/4W + Helmet YES/NO} (op);
+\end{tikzpicture}
+\caption{Level-0 Context Diagram defining video inputs, configuration store, and annotated compliance outputs.}
 \label{fig:dfd0}
 \end{figure}
 
-\begin{figure}[t]
+\begin{figure}[htbp]
 \centering
-\includegraphics[width=0.95\columnwidth]{../../outputs/thesis/dfd_level1.png}
-\caption{Level-1 Data Flow Diagram showing data exchange between scene classification, enhancement, detection/classification, and temporal tracking.}
+\begin{tikzpicture}[
+  node distance=0.45cm,
+  proc/.style={rectangle, rounded corners=4pt, draw=black, thick, text width=5.6cm, align=center, font=\scriptsize, minimum height=0.55cm, fill=blue!6},
+  arrow/.style={-{Stealth[length=2mm]}, thick}
+]
+\node[proc] (p1) {1.0 Scene Classify (DAY/NIGHT/FOG/RAIN) \& Adaptive Enhance};
+\node[proc, below=of p1] (p2) {2.0 Multi-Class Vehicle Detection (YOLOv8n) \& Tracking};
+\node[proc, below=of p2] (p3) {3.0 Wheel-Count Classification (2W/3W/4W/6+W) + Voting};
+\node[proc, below=of p3] (p4) {4.0 2W-Gated Driver/Passenger Helmet Check (YES/NO)};
+\draw[arrow] (p1) -- node[right, font=\scriptsize] {Enhanced Frame} (p2);
+\draw[arrow] (p2) -- node[right, font=\scriptsize] {Tracked Vehicle Boxes} (p3);
+\draw[arrow] (p3) -- node[right, font=\scriptsize] {2-Wheeler Tracks Only} (p4);
+\end{tikzpicture}
+\caption{Level-1 Data Flow Diagram showing data exchange across the four active pipeline stages.}
 \label{fig:dfd1}
 \end{figure}
 
-\begin{figure}[t]
+\begin{figure}[htbp]
 \centering
-\includegraphics[width=0.95\columnwidth]{../../outputs/thesis/uml_activity.png}
-\caption{UML Activity Diagram detailing conditional enhancement branching and 2-wheeler helmet-check gating.}
-\label{fig:uml_act}
-\end{figure}
+\begin{tikzpicture}[
+  node distance=0.38cm,
+  act/.style={rectangle, rounded corners=5pt, draw=black, thick, text width=5.2cm, align=center, font=\scriptsize, minimum height=0.48cm, fill=gray!8},
+  arrow/.style={-{Stealth[length=2mm]}, thick}
+]
+\node[circle, fill=black, inner sep=2.5pt] (start) {};
+\node[act, below=0.3cm of start] (a1) {Read Frame ($t \bmod 3 == 0$)};
+\node[act, below=of a1] (a2) {Classify Scene \& Apply CLAHE / DCP / NLM if Needed};
+\node[act, below=of a2] (a3) {Detect Vehicles + Batch Classify Wheel Count};
+\node[act, below=of a3] (a4) {Update Tracks \& Majority-Vote Wheel Class};
+\node[act, below=of a4] (a5) {If 2-Wheeler: Match Rider/Passenger \& Emit Helmet YES/NO};
+\node[act, below=of a5] (a6) {Render Vehicle Boxes \& Write Annotated Frame};
+\node[circle, draw=black, thick, inner sep=2.5pt, below=0.3cm of a6] (stop) {\rule{3pt}{3pt}};
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.95\columnwidth]{../../outputs/thesis/uml_sequence.png}
-\caption{UML Sequence Diagram illustrating synchronous frame-by-frame invocation across scene classifier, enhancer, detector, wheel classifier, and tracker.}
-\label{fig:uml_seq}
+\draw[arrow] (start) -- (a1);
+\draw[arrow] (a1) -- (a2);
+\draw[arrow] (a2) -- (a3);
+\draw[arrow] (a3) -- (a4);
+\draw[arrow] (a4) -- (a5);
+\draw[arrow] (a5) -- (a6);
+\draw[arrow] (a6) -- (stop);
+\end{tikzpicture}
+\caption{UML Activity Diagram detailing per-frame enhancement, vehicle classification, and 2-wheeler helmet gating.}
+\label{fig:uml_act}
 \end{figure}
 
 \subsection{Mathematical Formulation of Adaptive Enhancement and Voting}
@@ -237,20 +277,20 @@ which suppresses transient single-frame misclassifications caused by partial veh
 \subsection{Unified Taxonomy and Dataset Mapping}
 Table~\ref{tab:taxonomy} defines the unified label taxonomies across the scene-condition, wheel-count, and helmet-compliance stages.
 
-\begin{table}[t]
+\begin{table}[htbp]
 \centering
 \caption{Unified Label Taxonomies Across Pipeline Stages}
 \label{tab:taxonomy}
 \footnotesize
-\begin{tabular}{lll}
+\begin{tabularx}{\columnwidth}{p{1.9cm} p{2.3cm} X}
 \toprule
 \textbf{Stage} & \textbf{Classes} & \textbf{Role in Pipeline} \\
 \midrule
 Scene Classifier & DAY, NIGHT, FOG, RAIN & Gates CLAHE / DCP / NLM \\
 Wheel Classifier & 2W, 3W, 4W, 6+W & Routes 2W tracks to helmet check \\
-Helmet Detector & 7-class Driver/Passenger & Emits \textit{Helmet: YES / NO} \\
+Helmet Detector & 7-class Driver / Passenger & Emits \textit{Helmet: YES / NO} \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
 \subsection{Leakage-Free Dataset and Compression Strategy}
@@ -322,6 +362,7 @@ Runtime Stride & Frame stride $= 3$, target CPU execution \\
 \end{tabular}
 \end{table}
 
+\FloatBarrier
 \section{Conclusion}
 
 This paper formulated the key operational bottlenecks in automated urban traffic surveillance---adverse-weather degradation, pedestrian false positives, crop-split leakage, single-frame occlusion flicker, and prohibitive CPU runtime---and synthesized fifteen prior studies into a structured comparative taxonomy. To resolve these gaps simultaneously, we proposed a modular, CPU-first architecture combining a 15-feature Random Forest weather gate, condition-specific image enhancement, multi-class vehicle tracking with temporal wheel-count voting, strict 2-wheeler-gated driver/passenger helmet verification, and pruning-plus-INT8 model compression. By aligning every algorithmic stage with commodity hardware constraints, the proposed design bridges the gap between laboratory accuracy and practical municipal deployment.
