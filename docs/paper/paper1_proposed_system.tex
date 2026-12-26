@@ -316,6 +316,8 @@ A central requirement of deployable surveillance design is justifying each algor
   \item \textbf{Strided Batched Inference + Pruning/INT8 ONNX:} Combines frame striding ($S=3$), batched crop inference, 30\% structured pruning with recovery, and INT8 quantization to achieve $<2\text{ min}$ CPU turnaround per 30-second video.
 \end{itemize}
 
+From a computational complexity standpoint, let $D_{\text{veh}}$ and $D_{\text{helm}}$ denote the per-frame costs of vehicle and helmet detection, $C_{\text{wheel}}$ the per-crop wheel-classification cost, and $M$ the number of detected vehicles per frame. Unbatched per-frame execution incurs $O(T \cdot (D_{\text{veh}} + D_{\text{helm}} + M \cdot C_{\text{wheel}}))$ over $T$ frames. By applying stride $S=3$, batched crop inference, and conditional enhancement skipping clear daytime frames, the effective CPU workload drops by roughly $3\times$ without sacrificing track continuity or visual label readability.
+
 Table~\ref{tab:existing_vs_proposed} summarizes the parameter-level comparison between existing and proposed approaches, and Table~\ref{tab:hyperparams} lists the exact configuration parameters governing the proposed pipeline.
 
 \begin{table*}[t]

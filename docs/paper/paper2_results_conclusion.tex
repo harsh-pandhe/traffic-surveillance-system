@@ -209,17 +209,17 @@ Weighted Avg & 0.861 & 0.861 & 0.861 & 417 \\
 \end{tabular}
 \end{table}
 
-\begin{figure}[t]
+\begin{figure}[htbp]
 \centering
 \includegraphics[width=0.92\columnwidth]{../../outputs/report/accuracy_progression.png}
-\caption{Classification accuracy comparison across SmallCNN, from-scratch CSPNeXt, and pretrained YOLOv8-cls.}
+\caption{Scene classification accuracy progression from rule-based thresholds to the 4-class Random Forest.}
 \label{fig:acc_prog}
 \end{figure}
 
 \subsection{Granular Two-Wheeler Helmet Detection}
 The fine-tuned 7-class YOLOv8n helmet detector was evaluated on the 52 held-out test images (321 instances), separate from the validation split used for epoch selection. As shown in Table~\ref{tab:helmet_ap}, the detector achieved \textbf{0.764 mAP@50} (0.732 precision, 0.746 recall). Primary classes---\textit{Bike} (0.881), \textit{Driver} (0.935), \textit{Driver Without Helmet} (0.808), and \textit{Driver With Helmet} (0.795)---are detected reliably, while passenger sub-classes exhibit lower AP50 (0.545--0.565) due to frequent occlusion behind the driver.
 
-\begin{table}[t]
+\begin{table}[htbp]
 \centering
 \caption{Seven-Class Helmet Detector Held-Out Test Results ($n=52$ images)}
 \label{tab:helmet_ap}
@@ -243,7 +243,7 @@ Passenger Without Helmet  & 0.577 & 0.565 \\
 
 Crucially, deploying the raw helmet detector on wide-angle municipal CCTV footage without gating caused walking pedestrians to be labeled ``Driver With Helmet,'' while cars were missed. Applying our \textit{Vehicle-Track $\rightarrow$ Wheel-Classify $\rightarrow$ 2W-Gate} logic completely eliminates pedestrian false positives and classifies all road vehicles simultaneously, as demonstrated qualitatively in Fig.~\ref{fig:proof_ba}.
 
-\begin{figure*}[t]
+\begin{figure*}[htbp]
 \centering
 \includegraphics[width=0.96\textwidth]{../../outputs/proof_before_after.jpg}
 \caption{Qualitative comparison on real urban CCTV footage: (Left) unfiltered raw detector flags crossing pedestrians as ``Driver With Helmet'' and misses 4-wheelers; (Right) gated pipeline eliminates pedestrians and classifies 2W, 3W, 4W, and 6+W vehicles cleanly.}
@@ -253,7 +253,7 @@ Crucially, deploying the raw helmet detector on wide-angle municipal CCTV footag
 \subsection{Multi-Frame Tracking and Occlusion Ablation}
 To quantify the temporal stability gained by sliding-window majority voting over raw single-frame predictions, 22,480 vehicle crops across 8 UA-DETRAC sequences were evaluated at vote windows $N \in \{1, 5, 10, 15, 30\}$. As reported in Table~\ref{tab:occlusion}, raw frame-to-frame accuracy rose from 92.26\% ($N=1$) to 93.52\% ($N=30$), while the overall label flip-rate dropped sharply from \textbf{0.0343} ($N=1$) to \textbf{0.0029} ($N=30$)---a \textbf{91.4\% reduction} in prediction flickering. Under heavy occlusion, balanced accuracy improved monotonically from 0.983 ($N=1$) to 0.995 ($N=30$).
 
-\begin{table}[t]
+\begin{table}[htbp]
 \centering
 \caption{Temporal Majority-Vote Occlusion Ablation (22,480 Crops)}
 \label{tab:occlusion}
@@ -271,12 +271,31 @@ To quantify the temporal stability gained by sliding-window majority voting over
 \end{tabular}
 \end{table}
 
+Table~\ref{tab:occ_bands} further stratifies flip-rate reduction across the four measured occlusion bands (\textit{none}: 15,681 crops; \textit{light}: 2,492; \textit{medium}: 1,979; \textit{heavy}: 2,328). Across every band, increasing $N$ from 1 to 30 suppresses frame-to-frame label jitter by 76\%--97\% while preserving balanced accuracy.
+
+\begin{table}[htbp]
+\centering
+\caption{Per-Band Flip Rate Across Occlusion Severity ($N=1$ vs.\ $N=30$)}
+\label{tab:occ_bands}
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Occlusion Band} & \textbf{Support} & \textbf{Flip ($N=1$)} & \textbf{Flip ($N=15$)} & \textbf{Flip ($N=30$)} \\
+\midrule
+None   & 15,681 & 0.0416 & 0.0053 & 0.0036 \\
+Light  & 2,492  & 0.0264 & 0.0037 & 0.0016 \\
+Medium & 1,979  & 0.0164 & 0.0005 & 0.0005 \\
+Heavy  & 2,328  & 0.0092 & 0.0022 & 0.0022 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \subsection{Model Optimization and CPU Video Runtime}
 Table~\ref{tab:quant} summarizes the compression benchmark across 200 evaluation crops. Naive 30\% structured pruning without fine-tuning collapsed SmallCNN accuracy from 86.0\% to 27.0\% (and CSPNeXt from 78.5\% to 46.5\%). Adding a brief 3-epoch fine-tuning recovery restored SmallCNN to 84.0\% (97.7\% retention) and lifted CSPNeXt to 82.0\%. Exporting SmallCNN to INT8 ONNX shrank model size by \textbf{3.88$\times$} (0.936 MB $\rightarrow$ 0.241 MB). Similarly, exporting YOLOv8-cls to ONNX reduced per-crop CPU latency by \textbf{4.67$\times$} (2.29 ms $\rightarrow$ 0.49 ms, achieving $>2,000$ crop-FPS).
 
 End-to-end video benchmarking on the 30-second (900-frame, 30 FPS) CCTV clip confirmed that removing redundant per-frame overhead, batching vehicle crops, and setting frame stride $S=3$ with $\text{imgsz}=416$ reduced processing time from 306.6 s (2.94 FPS) to \textbf{106.4 s (8.46 effective FPS)}---meeting the $<2$ minute commodity CPU target, as summarized in Table~\ref{tab:video_speed}.
 
-\begin{table}[t]
+\begin{table}[htbp]
 \centering
 \caption{End-to-End 30-Second CCTV Video Runtime Optimization (900 Frames, CPU)}
 \label{tab:video_speed}
@@ -291,7 +310,7 @@ Stride $S=2$, $\text{imgsz}=640$, Unbatched & 306.58 & 2.94 & 1.00$\times$ \\
 \end{tabular}
 \end{table}
 
-\begin{table}[t]
+\begin{table}[htbp]
 \centering
 \caption{Model Compression and ONNX Export Benchmark ($n=200$)}
 \label{tab:quant}
@@ -362,7 +381,23 @@ Low-Power Edge CPU & 0.35 & 416 & 4 \\
 \end{tabularx}
 \end{table}
 
-\FloatBarrier
+\subsection{Hardware Resource and Memory Utilization}
+Across full 900-frame and 1,758-frame CCTV runs on commodity CPU hardware, peak resident memory (RAM) remained bounded at \textbf{608--650 MB} with average CPU utilization between \textbf{20\% and 30\%}, confirming that the unified pipeline operates comfortably within low-cost edge-server envelopes without GPU memory allocation.
+
+\subsection{Cross-Scenario Video Verification}
+Beyond static test splits, the end-to-end pipeline was verified on two distinct real-world video regimes: (i) a close-to-medium two-wheeler traffic clip (406 frames, 15 FPS) where riders and pillion passengers are clearly resolved and annotated with \textit{Helmet: YES} / \textit{Helmet: NO} badges while background pedestrians are ignored; and (ii) a wide-angle urban intersection CCTV clip (1,758 frames, 30 FPS, $848\times478$) containing mixed 2-wheelers, 3-wheelers, 4-wheelers, 6+ wheelers, and crossing pedestrians. In both regimes, batching wheel classification and striding detection every third frame preserved smooth visual bounding-box continuity while keeping 30-second video turnaround under 2 minutes.
+
+\subsection{Threats to Validity and Statistical Caveats}
+To ensure transparent scientific reporting, three methodological boundaries of this evaluation are noted:
+\begin{enumerate}
+  \item \textbf{Pretraining Asymmetry in Wheel Benchmarking:} YOLOv8-cls benefits from ImageNet pretraining, whereas SmallCNN and RTMDet-CSPNeXt were trained from scratch on the wheel dataset. Consequently, the $+7.4$ percentage-point gap between YOLOv8-cls (86.1\%) and SmallCNN (78.7\%) reflects both architectural capacity and transfer-learning initialization rather than backbone topology alone.
+  \item \textbf{Small Held-Out Helmet Test Split:} The 7-class helmet detector was evaluated on 52 held-out test images (321 annotated instances) alongside 65 validation images. While test mAP@50 (0.764) corroborates validation mAP@50 (0.731), per-class estimates for rare sub-classes such as \textit{Passenger With Helmet} (0.545) carry wider confidence intervals than high-support classes like \textit{Bike} (0.881).
+  \item \textbf{Occlusion Band Class Imbalance:} In the 22,480-crop UA-DETRAC ablation, the \textit{heavy} occlusion band consists exclusively of 4-wheelers (2,328 crops), whereas \textit{none}, \textit{light}, and \textit{medium} bands mix 4-wheelers and 6+ wheelers. For this reason, we report flip-rate reduction alongside balanced accuracy rather than raw accuracy alone.
+\end{enumerate}
+
+\subsection{Practical Deployment Checklist}
+Before deploying the pipeline on a new municipal junction camera, operators should verify four configuration items in \texttt{settings.yaml}: (1) confirm \texttt{vehicle\_detector.enabled: true} so all road vehicle classes are tracked prior to wheel classification; (2) select \texttt{helmet\_detector.conf\_threshold} ($0.20$--$0.35$) and \texttt{imgsz} ($640$--$960$) according to camera elevation and pixel height of two-wheelers; (3) retain \texttt{runtime.frame\_stride: 3} for $<2\text{ min}$ CPU turnaround per 30-second clip; and (4) verify that automated regression tests pass after any weight update so class-index alignment cannot silently invert compliance labels.
+
 \section{Conclusion}
 
 This paper presented the implementation and empirical evaluation of a scene-adaptive, CPU-optimized traffic surveillance pipeline for vehicle wheel-count classification and two-wheeler helmet compliance detection. Evaluated on real held-out benchmarks, the learned scene classifier improves weather recognition from 49.0\% to 79.1\%, ImageNet-pretrained YOLOv8-cls achieves 86.1\% wheel-count accuracy under a strict leakage-free split, and the 2-wheeler-gated YOLOv8n helmet detector attains 0.764 mAP@50 while completely eliminating pedestrian false alarms. Temporal majority voting reduces label flickering by 91.4\% across occluded tracks, and structured pruning with fine-tuning recovery plus ONNX export delivers up to 3.88$\times$ size reduction and 4.67$\times$ classifier speedup. End-to-end strided execution processes a 30-second CCTV video in 106.4 seconds on commodity CPU hardware, confirming practical viability for municipal deployment. Future work will expand passenger-helmet training samples to close the driver--passenger AP gap and incorporate automated night-time license-plate recognition.
