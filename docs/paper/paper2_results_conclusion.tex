@@ -1,0 +1,387 @@
+\documentclass[twocolumn,10pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage[margin=0.68in,columnsep=0.22in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{amsmath,amssymb}
+\usepackage{titlesec}
+\usepackage{url}
+\usepackage{float}
+
+% IEEE-style section & subsection headings
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+\titleformat{\section}{\normalfont\normalsize\bfseries\centering}{\thesection.}{0.5em}{\MakeUppercase}
+\titleformat{\subsection}{\normalfont\normalsize\itshape\bfseries}{\thesubsection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{10pt}{5pt}
+\titlespacing*{\subsection}{0pt}{8pt}{4pt}
+
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0pt}
+
+\begin{document}
+
+\twocolumn[
+  \begin{@twocolumnfalse}
+    \begin{center}
+      {\LARGE\bfseries Scene-Adaptive Vehicle Classification and Two-Wheeler Helmet Compliance Detection on Commodity CPUs: Implementation and Empirical Evaluation\par}
+      \vspace{0.8em}
+      {\large\bfseries Kiran Kamate\textsuperscript{1}, Shifali S. Doshi\textsuperscript{2}\par}
+      \vspace{0.3em}
+      {\small\itshape Department of Computer Science and Engineering, Walchand Institute of Technology, Solapur, Maharashtra, India\par}
+      {\small\itshape \textsuperscript{1}Corresponding Author \quad \textsuperscript{2}Project Guide\par}
+    \end{center}
+    \vspace{0.5em}
+    \noindent\textbf{\textit{Abstract}---Automated traffic surveillance systems frequently report optimistic validation scores under clean daytime imagery while failing on real-world CCTV streams due to adverse weather, crop-split data leakage, pedestrian-to-rider confusion, occlusion flicker, and prohibitive CPU latency. This paper presents the full implementation and quantitative evaluation of a scene-adaptive vehicle classification and two-wheeler helmet compliance pipeline engineered for commodity CPU execution. Evaluated on held-out real imagery from DAWN, ExDark, COCO, AI City Track 5, and UA-DETRAC, the learned 15-feature Random Forest scene classifier achieves 79.1\% four-class accuracy (DAY, NIGHT, FOG, RAIN) against a 49.0\% rule-based baseline. Under a strict source-image-grouped, leakage-free split, three wheel-count architectures---SmallCNN (78.7\%), RTMDet-CSPNeXt (69.5\%), and ImageNet-pretrained YOLOv8-cls (86.1\%, selected)---are benchmarked across 2-wheeler, 3-wheeler, 4-wheeler, and 6+ wheeler classes. A seven-class YOLOv8n helmet detector gated strictly to tracked 2-wheelers attains 0.764 mAP@50 on held-out test images while eliminating standalone pedestrian false positives. Multi-frame majority voting over 22,480 UA-DETRAC vehicle crops reduces prediction flip-rate by 91.4\% under real occlusion. Finally, 30\% structured pruning with fine-tuning recovery and INT8 ONNX quantization compress deployed classifiers by 3.88$\times$ at 97.7\% accuracy retention, while strided batched inference processes a 30-second (900-frame) traffic video in under 2 minutes on CPU.}
+    \vspace{0.6em}
+    \noindent\textbf{\textit{Keywords}---CPU Benchmarking, Helmet Detection, INT8 Quantization, Occlusion Ablation, Scene Classification, Traffic Surveillance, Vehicle Wheel Classification.}
+    \vspace{0.6em}
+    \hrule
+    \vspace{0.8em}
+  \end{@twocolumnfalse}
+]
+
+\section{Introduction}
+
+Real-world deployment of automated traffic enforcement requires more than high single-frame accuracy on curated benchmarks. Municipal CCTV cameras operate across bright daytime glare, low-light nights, dense fog, and rain; record heterogeneous mixtures of two-wheelers, auto-rickshaws (three-wheelers), cars (four-wheelers), and heavy trucks; and contain walking pedestrians alongside motorized riders. When an unoptimized multi-model pipeline is executed on commodity CPU hardware, runtime often exceeds 15--20 minutes for a 30-second clip, while unfiltered rider detectors mislabel pedestrians as helmeted drivers.
+
+This paper reports the end-to-end implementation, ablation studies, and quantitative results of a CPU-oriented traffic surveillance pipeline structured around four sequential stages: (i) learned scene classification and conditional enhancement, (ii) multi-class road vehicle detection and tracking, (iii) leakage-free wheel-count classification with temporal majority voting, and (iv) 2-wheeler-gated driver and passenger helmet compliance detection (\textit{Helmet: YES} / \textit{Helmet: NO}), followed by structured pruning and INT8 quantization. Every metric reported herein is measured directly on held-out validation/test splits and real surveillance video without synthetic inflation.
+
+\section{Experimental Setup and Datasets}
+
+\subsection{Datasets and Leakage-Free Split Protocol}
+To evaluate every pipeline stage under realistic conditions, five public benchmarks were unified:
+\begin{itemize}
+  \item \textbf{Scene Condition Corpus (1,100 images):} 300 DAY (COCO), 300 NIGHT (ExDark), 300 FOG (DAWN), and 200 RAIN (DAWN) frames, split 80/20 into 880 training and 220 held-out validation images.
+  \item \textbf{Wheel-Count Dataset (417 held-out validation crops):} Assembled across 2-wheeler (93), 3-wheeler (168), 4-wheeler (78), and 6+ wheeler (78) categories. Crucially, splitting was enforced \textit{by source photograph} rather than by crop, preventing identical road backgrounds from appearing in both training and validation.
+  \item \textbf{Granular Helmet Dataset (485 images):} 368 training, 65 validation, and 52 held-out test images (321 test instances) spanning 7 classes: \textit{Driver With Helmet}, \textit{Driver Without Helmet}, \textit{Passenger With Helmet}, \textit{Passenger Without Helmet}, \textit{Driver}, \textit{Passenger}, and \textit{Bike}.
+  \item \textbf{Occlusion Ablation Sequences:} 22,480 vehicle crops extracted across 8 UA-DETRAC sequences (\texttt{MVI\_20032} through \texttt{MVI\_63561}) stratified by measured occlusion ratio.
+  \item \textbf{Real-World CCTV Video:} A 30-second (900-frame, 30 FPS, $848\times478$) urban intersection video containing mixed 2W, 3W, 4W traffic and crossing pedestrians.
+\end{itemize}
+
+Figure~\ref{fig:dataset_comp} summarizes the sample distribution across the unified training and validation corpora.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{../../outputs/report/dataset_composition.png}
+\caption{Dataset composition across weather conditions, vehicle wheel categories, and helmet-compliance splits.}
+\label{fig:dataset_comp}
+\end{figure}
+
+\subsection{Evaluation Metrics}
+All classification and detection stages are evaluated using standard quantitative metrics:
+\begin{align}
+  \text{Precision} &= \frac{TP}{TP + FP}, \qquad \text{Recall} = \frac{TP}{TP + FN} \\
+  F_1 &= \frac{2 \cdot \text{Precision} \cdot \text{Recall}}{\text{Precision} + \text{Recall}} \\
+  \text{mAP@50} &= \frac{1}{C} \sum_{c=1}^{C} \text{AP}_{0.50}(c) \\
+  \text{Flip Rate}(N) &= \frac{\text{Label Transitions across Track Frames}}{\text{Total Tracked Frame Pairs}}
+\end{align}
+where $C$ is the number of classes and $N$ denotes the temporal majority-voting window length. All experiments were executed on a commodity Linux CPU workstation (Python 3.12, PyTorch CPU, ONNX Runtime, OpenCV).
+
+\section{Results and Discussion}
+
+\subsection{Scene Classification and Adaptive Enhancement}
+The 15-feature Random Forest scene classifier was evaluated on the 220 held-out validation images against a 5-threshold rule-based baseline. As shown in Table~\ref{tab:scene_metrics}, overall four-class accuracy improved from \textbf{49.0\%} (rule baseline) to \textbf{79.1\%} (Random Forest). Night scenes achieved the highest F1-score (0.891) due to strong luminance separation, followed by Day (0.846) and Fog (0.741).
+
+Figure~\ref{fig:scene_cm} reveals that remaining misclassifications concentrate along the physically overlapping Fog--Rain boundary (14 fog frames predicted as rain, 12 rain frames predicted as fog), whereas Day/Night separation is 90\%+ clean. To confirm the classifier learns genuine weather physics rather than dataset provenance, Fog and Rain were isolated within DAWN alone; the model achieved 68.0\% accuracy versus 49.0\% for the rule baseline. Figure~\ref{fig:feat_imp} confirms that \textit{luminance mean} (0.135), \textit{dark-channel mean} (0.115), \textit{log-Laplacian} (0.114), and \textit{Laplacian variance} (0.105) dominate the decision forest. Figure~\ref{fig:enh_montage} illustrates the visual contrast recovery produced by conditional CLAHE (Night), Dark Channel Prior dehazing (Fog), and dehazing with Non-Local Means denoising (Rain), while Fig.~\ref{fig:fog_rain} visualizes the feature-space separation between physically overlapping Fog and Rain frames.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{../../outputs/report/fog_rain_features.png}
+\caption{Feature-space distribution along the Fog--Rain boundary, illustrating why rule-based thresholds achieve only 49\% accuracy.}
+\label{fig:fog_rain}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Per-Class Scene Classification Performance ($n_{\text{val}} = 220$)}
+\label{tab:scene_metrics}
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Condition} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-Score} & \textbf{Support} \\
+\midrule
+DAY   & 0.825 & 0.867 & 0.846 & 60 \\
+NIGHT & 0.898 & 0.883 & 0.891 & 60 \\
+FOG   & 0.768 & 0.717 & 0.741 & 60 \\
+RAIN  & 0.619 & 0.650 & 0.634 & 40 \\
+\midrule
+\textbf{Overall (RF)} & \multicolumn{4}{c}{\textbf{79.1\% Accuracy} (vs.\ 49.0\% Rule Baseline)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{../../outputs/report/confusion_matrix.png}
+\caption{Four-class scene confusion matrix on 220 held-out frames. Errors concentrate at the physically overlapping Fog--Rain boundary.}
+\label{fig:scene_cm}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{../../outputs/report/feature_importance.png}
+\caption{Random Forest Gini feature importance across the 15 extracted lighting, haze, and texture descriptors.}
+\label{fig:feat_imp}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\columnwidth]{../../outputs/report/enhancement_montage.png}
+\caption{Condition-specific enhancement outputs: raw vs.\ enhanced frames for Night (CLAHE), Fog (DCP), and Rain (DCP+NLM).}
+\label{fig:enh_montage}
+\end{figure}
+
+\subsection{Wheel-Count Classification Benchmark}
+Three architectures were trained and evaluated under the identical source-image-grouped split: SmallCNN (0.24M params, trained from scratch for 12 epochs), RTMDet-CSPNeXt (2.35M params, trained from scratch for 12 epochs), and YOLOv8-cls (ImageNet-pretrained, fine-tuned for 8 epochs). Table~\ref{tab:wheel_bench} presents the overall comparison, and Table~\ref{tab:wheel_perclass} details the per-class breakdown for the selected YOLOv8-cls model.
+
+YOLOv8-cls achieved \textbf{86.1\%} overall accuracy (macro-F1 0.827) at 2.92 ms/crop on CPU, outperforming SmallCNN (78.7\%) and from-scratch CSPNeXt (69.5\%). Notably, 2-wheelers (0.930 F1) and 3-wheelers (0.964 F1) are separated with high reliability, whereas 4-wheelers and 6+ wheelers exhibit moderate confusion due to oblique-angle foreshortening of vans and light trucks. Figure~\ref{fig:acc_prog} visualizes the validation accuracy progression across architectures, Fig.~\ref{fig:per_class} compares per-class F1-scores, and Fig.~\ref{fig:gate_a} shows the learning-curve scaling behavior with training-set size.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{../../outputs/report/per_class.png}
+\caption{Per-class F1 comparison across SmallCNN, CSPNeXt, and YOLOv8-cls on the leakage-free validation split.}
+\label{fig:per_class}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{../../outputs/thesis/gate_a_learning_curve.png}
+\caption{Learning curve showing validation accuracy versus training data fraction under source-image-grouped splitting.}
+\label{fig:gate_a}
+\end{figure}
+
+To verify the necessity of source-image-grouped splitting, Table~\ref{tab:leakage} compares the superseded crop-level split (where 76\%, 91\%, and 65\% of 2W, 4W, and 6+W crops shared source photographs across train and val) against the corrected leak-free split.
+
+\begin{table}[t]
+\centering
+\caption{Effect of Split Hygiene: Crop-Level (Leaky) vs.\ Image-Grouped Split}
+\label{tab:leakage}
+\footnotesize
+\begin{tabular}{lcc}
+\toprule
+\textbf{Model} & \textbf{Leaky Crop Split} & \textbf{Leak-Free Image Split} \\
+\midrule
+SmallCNN       & 0.751 & 0.787 \\
+RTMDet-CSPNeXt & 0.683 & 0.695 \\
+YOLOv8-cls     & 0.867 & 0.861 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Wheel-Count Classification Benchmark (Leak-Free Split, $n=417$)}
+\label{tab:wheel_bench}
+\footnotesize
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Model} & \textbf{Pretrained} & \textbf{Acc.} & \textbf{Macro-F1} & \textbf{Lat. (ms)} \\
+\midrule
+SmallCNN       & No       & 0.787 & 0.753 & 1.14 \\
+RTMDet-CSPNeXt & No       & 0.695 & 0.639 & 0.99 \\
+\textbf{YOLOv8-cls} & \textbf{ImageNet} & \textbf{0.861} & \textbf{0.827} & \textbf{2.92} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Per-Class Performance of Selected YOLOv8-cls Model}
+\label{tab:wheel_perclass}
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Wheel Class} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-Score} & \textbf{Support} \\
+\midrule
+2-Wheeler   & 0.935 & 0.925 & 0.930 & 93 \\
+3-Wheeler   & 0.959 & 0.970 & 0.964 & 168 \\
+4-Wheeler   & 0.683 & 0.718 & 0.700 & 78 \\
+6+ Wheeler  & 0.740 & 0.692 & 0.715 & 78 \\
+\midrule
+Weighted Avg & 0.861 & 0.861 & 0.861 & 417 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{../../outputs/report/accuracy_progression.png}
+\caption{Classification accuracy comparison across SmallCNN, from-scratch CSPNeXt, and pretrained YOLOv8-cls.}
+\label{fig:acc_prog}
+\end{figure}
+
+\subsection{Granular Two-Wheeler Helmet Detection}
+The fine-tuned 7-class YOLOv8n helmet detector was evaluated on the 52 held-out test images (321 instances), separate from the validation split used for epoch selection. As shown in Table~\ref{tab:helmet_ap}, the detector achieved \textbf{0.764 mAP@50} (0.732 precision, 0.746 recall). Primary classes---\textit{Bike} (0.881), \textit{Driver} (0.935), \textit{Driver Without Helmet} (0.808), and \textit{Driver With Helmet} (0.795)---are detected reliably, while passenger sub-classes exhibit lower AP50 (0.545--0.565) due to frequent occlusion behind the driver.
+
+\begin{table}[t]
+\centering
+\caption{Seven-Class Helmet Detector Held-Out Test Results ($n=52$ images)}
+\label{tab:helmet_ap}
+\footnotesize
+\begin{tabular}{lcc}
+\toprule
+\textbf{Class Name} & \textbf{Val AP@50} & \textbf{Test AP@50} \\
+\midrule
+Bike                      & 0.863 & 0.881 \\
+Driver                    & 0.841 & 0.935 \\
+Driver With Helmet        & 0.784 & 0.795 \\
+Driver Without Helmet     & 0.680 & 0.808 \\
+Passenger                 & 0.812 & 0.821 \\
+Passenger With Helmet     & 0.560 & 0.545 \\
+Passenger Without Helmet  & 0.577 & 0.565 \\
+\midrule
+\textbf{All Classes (mAP@50)} & \textbf{0.731} & \textbf{0.764} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Crucially, deploying the raw helmet detector on wide-angle municipal CCTV footage without gating caused walking pedestrians to be labeled ``Driver With Helmet,'' while cars were missed. Applying our \textit{Vehicle-Track $\rightarrow$ Wheel-Classify $\rightarrow$ 2W-Gate} logic completely eliminates pedestrian false positives and classifies all road vehicles simultaneously, as demonstrated qualitatively in Fig.~\ref{fig:proof_ba}.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{../../outputs/proof_before_after.jpg}
+\caption{Qualitative comparison on real urban CCTV footage: (Left) unfiltered raw detector flags crossing pedestrians as ``Driver With Helmet'' and misses 4-wheelers; (Right) gated pipeline eliminates pedestrians and classifies 2W, 3W, 4W, and 6+W vehicles cleanly.}
+\label{fig:proof_ba}
+\end{figure*}
+
+\subsection{Multi-Frame Tracking and Occlusion Ablation}
+To quantify the temporal stability gained by sliding-window majority voting over raw single-frame predictions, 22,480 vehicle crops across 8 UA-DETRAC sequences were evaluated at vote windows $N \in \{1, 5, 10, 15, 30\}$. As reported in Table~\ref{tab:occlusion}, raw frame-to-frame accuracy rose from 92.26\% ($N=1$) to 93.52\% ($N=30$), while the overall label flip-rate dropped sharply from \textbf{0.0343} ($N=1$) to \textbf{0.0029} ($N=30$)---a \textbf{91.4\% reduction} in prediction flickering. Under heavy occlusion, balanced accuracy improved monotonically from 0.983 ($N=1$) to 0.995 ($N=30$).
+
+\begin{table}[t]
+\centering
+\caption{Temporal Majority-Vote Occlusion Ablation (22,480 Crops)}
+\label{tab:occlusion}
+\footnotesize
+\begin{tabular}{cccc}
+\toprule
+\textbf{Window $N$} & \textbf{Raw Acc.} & \textbf{Flip Rate} & \textbf{Heavy-Occ. Bal. Acc.} \\
+\midrule
+1  & 0.9226 & 0.0343 & 0.9828 \\
+5  & 0.9278 & 0.0108 & 0.9884 \\
+10 & 0.9281 & 0.0065 & 0.9905 \\
+15 & 0.9335 & 0.0044 & 0.9918 \\
+30 & 0.9352 & 0.0029 & 0.9948 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Model Optimization and CPU Video Runtime}
+Table~\ref{tab:quant} summarizes the compression benchmark across 200 evaluation crops. Naive 30\% structured pruning without fine-tuning collapsed SmallCNN accuracy from 86.0\% to 27.0\% (and CSPNeXt from 78.5\% to 46.5\%). Adding a brief 3-epoch fine-tuning recovery restored SmallCNN to 84.0\% (97.7\% retention) and lifted CSPNeXt to 82.0\%. Exporting SmallCNN to INT8 ONNX shrank model size by \textbf{3.88$\times$} (0.936 MB $\rightarrow$ 0.241 MB). Similarly, exporting YOLOv8-cls to ONNX reduced per-crop CPU latency by \textbf{4.67$\times$} (2.29 ms $\rightarrow$ 0.49 ms, achieving $>2,000$ crop-FPS).
+
+End-to-end video benchmarking on the 30-second (900-frame, 30 FPS) CCTV clip confirmed that removing redundant per-frame overhead, batching vehicle crops, and setting frame stride $S=3$ with $\text{imgsz}=416$ reduced processing time from 306.6 s (2.94 FPS) to \textbf{106.4 s (8.46 effective FPS)}---meeting the $<2$ minute commodity CPU target, as summarized in Table~\ref{tab:video_speed}.
+
+\begin{table}[t]
+\centering
+\caption{End-to-End 30-Second CCTV Video Runtime Optimization (900 Frames, CPU)}
+\label{tab:video_speed}
+\footnotesize
+\begin{tabular}{lccc}
+\toprule
+\textbf{Pipeline Configuration} & \textbf{Total Time (s)} & \textbf{Eff. FPS} & \textbf{Speedup} \\
+\midrule
+Stride $S=2$, $\text{imgsz}=640$, Unbatched & 306.58 & 2.94 & 1.00$\times$ \\
+\textbf{Stride $S=3$, $\text{imgsz}=416$, Batched} & \textbf{106.40} & \textbf{8.46} & \textbf{2.88$\times$} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Model Compression and ONNX Export Benchmark ($n=200$)}
+\label{tab:quant}
+\footnotesize
+\begin{tabular}{llccc}
+\toprule
+\textbf{Model} & \textbf{Config} & \textbf{Acc.} & \textbf{Size (MB)} & \textbf{Lat. (ms)} \\
+\midrule
+SmallCNN & FP32          & 0.860 & 0.936 & 0.90 \\
+SmallCNN & Pruned (Naive) & 0.270 & 0.936 & 0.91 \\
+SmallCNN & Pruned + FT   & 0.840 & 0.936 & 0.98 \\
+SmallCNN & INT8 ONNX     & 0.840 & 0.241 & 2.08 \\
+\midrule
+CSPNeXt  & FP32          & 0.785 & 9.067 & 3.12 \\
+CSPNeXt  & Pruned (Naive) & 0.465 & 9.070 & 3.21 \\
+CSPNeXt  & INT8 ONNX     & 0.820 & 2.372 & 3.66 \\
+\midrule
+YOLOv8-cls & FP32        & 0.960 & 2.831 & 2.29 \\
+YOLOv8-cls & ONNX FP32   & 0.980 & 5.521 & 0.49 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Comparative Analysis with Literature}
+
+Table~\ref{tab:lit_comp} contrasts our empirical results against representative prior systems across weather adaptation, wheel classification, helmet compliance, and hardware requirements. While several prior works report higher single-task numbers on proprietary or rear-view-only datasets~\cite{chen2017,jo2018,benyang2020}, they either require GPU acceleration, omit adverse-weather gating, or evaluate binary helmet classes without pedestrian suppression. Our integrated pipeline achieves competitive accuracy across all four stages simultaneously on commodity CPU hardware.
+
+\begin{table*}[t]
+\centering
+\caption{Empirical Comparison Against Surveyed Traffic Surveillance Systems}
+\label{tab:lit_comp}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{2.4cm} p{2.7cm} p{2.7cm} p{2.8cm} X}
+\toprule
+\textbf{System} & \textbf{Weather / Scene} & \textbf{Vehicle Classification} & \textbf{Helmet Compliance} & \textbf{Hardware \& Runtime} \\
+\midrule
+Dahiya et al.~\cite{dahiya2016} & None & Background Sub. only & Binary HOG/SIFT/LBP & CPU; degrades in dense overlap \\
+Chen et al.~\cite{chen2017} & None & 97.88\% (rear-view only) & Not supported & Single-frame CNN \\
+Jo et al.~\cite{jo2018} & None & 98.3\% (Haar + GoogLeNet) & Not supported & Slow Haar region proposals \\
+Soni \& Singh~\cite{soni2020} & None & None (2W assumed) & Binary Keras CNN & No 2W/4W separation \\
+Benyang et al.~\cite{benyang2020} & None & None & 92.89\% mAP (YOLOv4) & 15 FPS (GPU required) \\
+\textbf{Proposed System} & \textbf{79.1\% (4-class RF + Adaptive Enh.)} & \textbf{86.1\% (4-class YOLOv8-cls + 91.4\% less flicker)} & \textbf{0.764 mAP@50 (7-class, 2W-gated, 0 pedestrians)} & \textbf{Commodity CPU; $<2$ min per 30s video (8.46 FPS)} \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Failure-Mode and Error Analysis}
+To guide practical deployment, three concrete error modes observed during empirical evaluation are documented:
+\begin{enumerate}
+  \item \textbf{Fog--Rain Feature Overlap:} Although the Random Forest improves four-class accuracy from 49.0\% to 79.1\%, 26 of 100 Fog/Rain validation frames cross the Fog--Rain boundary (Fig.~\ref{fig:scene_cm}) because light drizzle and dense mist share low contrast and muted saturation.
+  \item \textbf{Pillion Passenger Occlusion:} On held-out helmet test images, \textit{Driver Without Helmet} reaches 0.808 AP@50 whereas \textit{Passenger Without Helmet} reaches 0.565 AP@50. Pillion riders are frequently partially occluded behind the driver's torso, reducing visible head pixels.
+  \item \textbf{Wide-Angle CCTV Scale Sensitivity:} In high-angle $848\times478$ intersection footage, distant motorcycles occupy only 30--40 pixels vertically. While COCO vehicle detection still tracks them as \textit{2-Wheeler}, the helmet detector at $\text{conf}=0.35$ and $\text{imgsz}=640$ conservatively abstains rather than emitting false positives. Table~\ref{tab:deploy_profiles} summarizes recommended configuration profiles by camera geometry.
+\end{enumerate}
+
+\begin{table}[t]
+\centering
+\caption{Recommended Deployment Profiles by Camera Geometry}
+\label{tab:deploy_profiles}
+\footnotesize
+\begin{tabular}{lccc}
+\toprule
+\textbf{Camera Setup} & \textbf{Helmet Conf.} & \textbf{Detector Size} & \textbf{Frame Stride} \\
+\midrule
+Close / Medium Junction & 0.35 & 640 & 3 \\
+Wide-Angle Overhead CCTV & 0.20 & 960 & 3 \\
+Low-Power Edge CPU & 0.35 & 416 & 4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Conclusion}
+
+This paper presented the implementation and empirical evaluation of a scene-adaptive, CPU-optimized traffic surveillance pipeline for vehicle wheel-count classification and two-wheeler helmet compliance detection. Evaluated on real held-out benchmarks, the learned scene classifier improves weather recognition from 49.0\% to 79.1\%, ImageNet-pretrained YOLOv8-cls achieves 86.1\% wheel-count accuracy under a strict leakage-free split, and the 2-wheeler-gated YOLOv8n helmet detector attains 0.764 mAP@50 while completely eliminating pedestrian false alarms. Temporal majority voting reduces label flickering by 91.4\% across occluded tracks, and structured pruning with fine-tuning recovery plus ONNX export delivers up to 3.88$\times$ size reduction and 4.67$\times$ classifier speedup. End-to-end strided execution processes a 30-second CCTV video in 106.4 seconds on commodity CPU hardware, confirming practical viability for municipal deployment. Future work will expand passenger-helmet training samples to close the driver--passenger AP gap and incorporate automated night-time license-plate recognition.
+
+\begin{thebibliography}{15}
+\footnotesize
+\bibitem{moridani2017} A. K. Moridani, S. H. Fakhrmoosavy, and M. K. Moridani, ``Vehicle detection and tracking in roadway traffic analysis using Kalman filter and features,'' \textit{Civil Engineering Journal}, vol.~3, no.~11, pp.~1029--1035, 2017.
+\bibitem{ajitha2021} P. Ajitha, S. Jeyakumar, Y. N. Krishna, and A. Sivasangari, ``Vehicle model classification using deep learning,'' in \textit{Proc. 5th Int. Conf. Trends in Electronics and Informatics (ICOEI)}, IEEE, 2021.
+\bibitem{peng2014} Y. Peng, Y. Yan, W. Zhu, and J. Zhao, ``Binary coding based vehicle image classification,'' in \textit{Proc. 12th Int. Conf. Signal Processing (ICSP)}, IEEE, 2014, pp.~918--921.
+\bibitem{gong2020} J. Gong, J. Zhao, F. Li, and H. Zhang, ``Vehicle detection in thermal images with an improved YOLOv3-tiny,'' in \textit{Proc. IEEE Int. Conf. Power, Intelligent Computing and Systems (ICPICS)}, 2020, pp.~253--256.
+\bibitem{jo2018} S. Y. Jo, N. Ahn, Y. Lee, and S.-J. Kang, ``Transfer learning-based vehicle classification,'' in \textit{Proc. Int. SoC Design Conf. (ISOCC)}, IEEE, 2018.
+\bibitem{chen2017} Y. Chen, W. Zhu, and D. Yao, ``Vehicle type classification based on convolutional neural network,'' in \textit{Proc. Chinese Automation Congress (CAC)}, IEEE, 2017.
+\bibitem{santra2019} S. Santra, S. Roy, P. Sardar, and A. Deyasi, ``Real-time vehicle detection from captured images,'' in \textit{Proc. Int. Conf. Opto-Electronics and Applied Optics (Optronix)}, IEEE, 2019, pp.~1--4.
+\bibitem{ramanathan2017} A. Ramanathan and M. Chen, ``Spatiotemporal vehicle tracking, counting and classification,'' in \textit{Proc. 3rd Int. Conf. Multimedia Big Data (BigMM)}, IEEE, 2017.
+\bibitem{kul2020} S. Kul, S. Eken, and A. Sayar, ``Performance evaluation of support vector machine and convolutional neural network algorithms in real time vehicle type and color classification,'' \textit{Evolutionary Intelligence}, vol.~13, no.~1, pp.~83--91, 2020.
+\bibitem{wang2020} X. Wang, D. Niu, and P. Luo, ``A safety helmet and protective clothing detection method based on improved-YOLO v3,'' in \textit{Proc. Chinese Automation Congress (CAC)}, IEEE, 2020.
+\bibitem{dahiya2016} K. Dahiya, D. Singh, and C. K. Mohan, ``Automatic detection of bike-riders without helmet using surveillance videos in real-time,'' in \textit{Proc. Int. Joint Conf. Neural Networks (IJCNN)}, IEEE, 2016.
+\bibitem{soni2020} A. Soni and A. P. Singh, ``Automatic motorcyclist helmet rule violation detection using TensorFlow \& Keras in OpenCV,'' in \textit{Proc. IEEE Int. Students' Conf. Electrical, Electronics and Computer Science}, 2020.
+\bibitem{rohith2019} C. A. Rohith, S. A. Nair, P. S. Nair, and S. Alphonsa, ``An efficient helmet detection for MVD using deep learning,'' in \textit{Proc. 3rd Int. Conf. Trends in Electronics and Informatics (ICOEI)}, IEEE, 2019.
+\bibitem{benyang2020} D. Benyang, L. Xiaochun, and Y. Miao, ``Safety helmet detection method based on YOLO v4,'' in \textit{Proc. 16th Int. Conf. Computational Intelligence and Security (CIS)}, IEEE, 2020, pp.~155--158.
+\bibitem{zhang2017} W. Zhang, C. Yang, and J. Li, ``Safety helmet wearing detection based on image processing and deep learning,'' in \textit{Proc. 9th Int. Conf. Advanced Computational Intelligence (ICACI)}, IEEE, 2017, pp.~201--205.
+\end{thebibliography}
+
+\end{document}

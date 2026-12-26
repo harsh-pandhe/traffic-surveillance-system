@@ -45,8 +45,6 @@ from src.models.vehicle_detector import VehicleDetector, bbox_iou
 from src.models.benchmark_classifier import WheelClassifier, WHEEL_CLASS_NAMES
 from src.tracking.deepsort_tracker import VehicleTracker
 from src.tracking.multi_camera_reid import VehicleReID
-from src.analytics.demographics import DemographicsEstimator
-from src.analytics.risk_indexer import RiskIndexer
 
 
 class SurveillancePipeline:
@@ -56,24 +54,25 @@ class SurveillancePipeline:
         self.cfg = config or load_config()
         self.camera_id = camera_id
 
-        # Instantiate every stage once (models loaded here).
-        # Prefer the trained scene classifier when available; it internally
-        # falls back to the rule-based one if no model file is present.
+        # Instantiate active stages once (models loaded here).
         self.scene = self._build_scene_classifier()
         self.enhancer = FrameEnhancer(self.cfg)
         self.vehicles = VehicleDetector(self.cfg)
         self.helmet = HelmetDetector(self.cfg)
         self.wheels = WheelClassifier(self.cfg)
         self.tracker = VehicleTracker(self.cfg)
-        self.reid = VehicleReID(self.cfg)
-        self.demographics = DemographicsEstimator(self.cfg)
-        self.risk = RiskIndexer(self.cfg)
+        self.reid_enabled = bool(self.cfg.get("reid", {}).get("enabled", False))
+        self.reid = VehicleReID(self.cfg) if self.reid_enabled else None
+
+        rt = self.cfg.get("runtime", {})
+        self.frame_stride = max(1, int(rt.get("frame_stride", 1)))
+        self.scene_stride = max(1, int(rt.get("scene_stride", 15)))
+        self._last_scene_label = "DAY"
+        self._last_tracks = []
+        self._last_helmet_statuses: Dict[int, str | None] = {}
+        self._last_global_ids: Dict[int, int | None] = {}
 
         self.meter = LatencyMeter()
-        # Centroid history per track id (for wrong-way detection).
-        self._history: Dict[int, Deque[Tuple[float, float]]] = defaultdict(
-            lambda: deque(maxlen=30)
-        )
 
     # ------------------------------------------------------------------ #
     def _build_scene_classifier(self):
@@ -132,98 +131,72 @@ class SurveillancePipeline:
     def process_frame(self, frame: np.ndarray, frame_idx: int) -> np.ndarray:
         self.meter.start()
 
-        # --- Phase 1: scene + enhancement ---
-        scene_res = self.scene.classify(frame)
-        enhanced = self.enhancer.enhance(frame, scene_res.label)
+        # --- Phase 1: scene + enhancement (re-classify scene every scene_stride) ---
+        if frame_idx % self.scene_stride == 0:
+            self._last_scene_label = self.scene.classify(frame).label
+        enhanced = self.enhancer.enhance(frame, self._last_scene_label)
 
-        # --- Phase 2: detect all vehicles + rider helmet statuses ---
-        dets = self.helmet.detect(enhanced)
-        bike_dets = [d for d in dets if d.is_vehicle]
-        rider_dets = [d for d in dets if d.is_rider]
-        vehicle_boxes = self._collect_vehicle_boxes(enhanced, bike_dets)
+        # --- Phase 2 & 3: run detectors + tracker on every frame_stride-th frame ---
+        if frame_idx % self.frame_stride == 0:
+            dets = self.helmet.detect(enhanced)
+            bike_dets = [d for d in dets if d.is_vehicle]
+            rider_dets = [d for d in dets if d.is_rider]
+            vehicle_boxes = self._collect_vehicle_boxes(enhanced, bike_dets)
 
-        # --- Phase 3: track the VEHICLE boxes (not raw rider/pedestrian boxes) ---
-        track_inputs: List[Tuple[List[float], float, int]] = []
-        for bbox, conf in vehicle_boxes:
-            crop = self._crop(enhanced, bbox)
-            wp = self.wheels.classify_one(crop)
-            track_inputs.append((bbox, conf, wp.cls_id))
+            # Batch wheel classification in one forward pass for speed.
+            valid_boxes: List[Tuple[List[float], float]] = []
+            crops: List[np.ndarray] = []
+            for bbox, conf in vehicle_boxes:
+                crop = self._crop(enhanced, bbox)
+                if crop.size > 0:
+                    valid_boxes.append((bbox, conf))
+                    crops.append(crop)
 
-        tracks = self.tracker.update(enhanced, track_inputs)
+            preds = self.wheels.classify(crops) if crops else []
+            track_inputs: List[Tuple[List[float], float, int]] = [
+                (bbox, conf, wp.cls_id)
+                for (bbox, conf), wp in zip(valid_boxes, preds)
+            ]
 
-        # Start from the enhanced frame (never draw raw unmatched rider_dets,
-        # which would label standalone pedestrians as "Driver With Helmet").
+            tracks = self.tracker.update(enhanced, track_inputs)
+            self._last_tracks = tracks
+            self._last_helmet_statuses = {}
+            self._last_global_ids = {}
+
+            for tr in tracks:
+                wheel_cls = tr.majority_wheel_class()
+                helmet_status = None
+                if wheel_cls == 0:
+                    vehicle_riders = [
+                        d for d in rider_dets if self._bbox_center_in(tr.bbox, d.bbox)
+                    ]
+                    if vehicle_riders:
+                        violations = self.helmet.count_violations(vehicle_riders)
+                        helmet_status = "NO" if violations > 0 else "YES"
+                self._last_helmet_statuses[tr.track_id] = helmet_status
+
+                if self.reid is not None:
+                    crop = self._crop(enhanced, tr.bbox)
+                    self._last_global_ids[tr.track_id] = self.reid.match(crop, self.camera_id)
+
         annotated = enhanced.copy()
-        matched_riders = []
-
-        # Aggregate scene-level risk from worst per-track risk.
-        worst = None
-        for tr in tracks:
-            cx = (tr.bbox[0] + tr.bbox[2]) / 2.0
-            cy = (tr.bbox[1] + tr.bbox[3]) / 2.0
-            self._history[tr.track_id].append((cx, cy))
-
+        for tr in self._last_tracks:
             wheel_cls = tr.majority_wheel_class()
             wheel_name = WHEEL_CLASS_NAMES.get(wheel_cls, "?")
-
-            # --- Helmet compliance is only checked within 2-wheeler tracks ---
-            helmet_status = None
-            if wheel_cls == 0:
-                vehicle_riders = [
-                    d for d in rider_dets if self._bbox_center_in(tr.bbox, d.bbox)
-                ]
-                matched_riders.extend(vehicle_riders)
-                helmet_violations = self.helmet.count_violations(vehicle_riders)
-                rider_count = self.helmet.count_riders(vehicle_riders)
-                if vehicle_riders:
-                    helmet_status = "NO" if helmet_violations > 0 else "YES"
-            else:
-                helmet_violations = 0
-                rider_count = 0
-
-            # --- Phase 3: cross-camera ReID ---
-            crop = self._crop(enhanced, tr.bbox)
-            global_id = self.reid.match(crop, self.camera_id)
-
-            # Wrong-way heuristic (disabled unless a lane axis is configured).
-            wrong_way = self.risk.detect_wrong_way(
-                list(self._history[tr.track_id]), allowed_axis="none"
-            )
-
-            factors = self.risk.factors_from_context(
-                wheel_class=wheel_cls,
-                helmet_violation=helmet_violations > 0,
-                rider_count=rider_count,
-                wrong_way=wrong_way,
-            )
-            r = self.risk.compute(factors)
-            if worst is None or r.score > worst.score:
-                worst = r
-
             annotated = viz.draw_track(
-                annotated, tr.bbox, tr.track_id, wheel_name,
-                global_id=global_id,
-                risk_level=r.level if self.cfg["runtime"].get("show_risk_banner", False) else None,
-                helmet_status=helmet_status,
+                annotated,
+                tr.bbox,
+                tr.track_id,
+                wheel_name,
+                global_id=self._last_global_ids.get(tr.track_id),
+                helmet_status=self._last_helmet_statuses.get(tr.track_id),
             )
-
-        # --- Phase 3: demographics for exposed-face riders on 2-wheelers ---
-        if self.demographics.enabled:
-            for d in matched_riders:
-                if d.face_exposed:
-                    face = self.demographics.crop_face_region(enhanced, d.bbox)
-                    demo = self.demographics.estimate(face)
-                    annotated = viz.draw_demographics(annotated, d.bbox, demo)
 
         # --- overlays ---
-        latency_ms = self.meter.stop()
+        self.meter.stop()
         sysm = system_stats()
-        if worst is not None and self.cfg["runtime"].get("show_risk_banner", False):
-            annotated = viz.draw_risk_banner(
-                annotated, worst.level, worst.score, worst.reasons
-            )
         annotated = viz.draw_telemetry(
-            annotated, scene_res.label, self.meter.fps,
+            annotated, self._last_scene_label, self.meter.fps,
             sysm["ram_mb"], sysm["cpu_percent"], frame_idx,
         )
         return annotated

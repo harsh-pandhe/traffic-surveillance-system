@@ -1,0 +1,348 @@
+\documentclass[twocolumn,10pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage[margin=0.68in,columnsep=0.22in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric,arrows.meta,positioning}
+\usepackage{titlesec}
+\usepackage{url}
+\usepackage{float}
+
+% IEEE-style section & subsection headings
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+\titleformat{\section}{\normalfont\normalsize\bfseries\centering}{\thesection.}{0.5em}{\MakeUppercase}
+\titleformat{\subsection}{\normalfont\normalsize\itshape\bfseries}{\thesubsection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{10pt}{5pt}
+\titlespacing*{\subsection}{0pt}{8pt}{4pt}
+
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0pt}
+
+\begin{document}
+
+\twocolumn[
+  \begin{@twocolumnfalse}
+    \begin{center}
+      {\LARGE\bfseries Adaptive Spatio-Temporal Traffic Surveillance for Vehicle Classification and Two-Wheeler Helmet Detection: A Survey and Proposed Architecture\par}
+      \vspace{0.8em}
+      {\large\bfseries Kiran Kamate\textsuperscript{1}, Shifali S. Doshi\textsuperscript{2}\par}
+      \vspace{0.3em}
+      {\small\itshape Department of Computer Science and Engineering, Walchand Institute of Technology, Solapur, Maharashtra, India\par}
+      {\small\itshape \textsuperscript{1}Corresponding Author \quad \textsuperscript{2}Project Guide\par}
+    \end{center}
+    \vspace{0.5em}
+    \noindent\textbf{\textit{Abstract}---Automated enforcement of traffic safety regulations---particularly two-wheeler helmet compliance and vehicle-type monitoring---remains predominantly manual despite the disproportionate fatality burden borne by motorized two-wheeler riders in urban road networks. Existing computer vision pipelines typically address a single sub-problem in isolation, assume clear daytime illumination, evaluate single-frame predictions that degrade under partial occlusion, or require dedicated GPU servers that are unavailable at municipal intersections. This paper presents a comprehensive problem formulation, an in-depth survey of fifteen foundational and recent works spanning vehicle classification, helmet detection, adverse-weather preprocessing, multi-object tracking, and neural network compression, and a unified end-to-end architecture tailored for commodity CPU deployment. The proposed architecture introduces a sequential four-stage pipeline: (1) a 15-feature Random Forest scene classifier paired with condition-specific adaptive enhancement (CLAHE for night, Dark Channel Prior dehazing for fog, and dehazing with non-local means denoising for rain); (2) multi-class road vehicle detection and tracking across frames; (3) wheel-count classification into 2-wheeler, 3-wheeler, 4-wheeler, and 6+ wheeler categories stabilized by temporal majority voting; and (4) granular driver-and-passenger helmet compliance detection strictly gated to tracked 2-wheelers to eliminate pedestrian false positives. Furthermore, structured pruning with fine-tuning recovery and INT8 quantization are integrated to satisfy real-time CPU throughput constraints. Comparative parameter tables against existing algorithms highlight the novelty and practical advantages of the proposed design.}
+    \vspace{0.6em}
+    \noindent\textbf{\textit{Keywords}---Adaptive Preprocessing, CPU Inference, Helmet Compliance Detection, Model Quantization, Multi-Object Tracking, Traffic Surveillance, Vehicle Wheel Classification.}
+    \vspace{0.6em}
+    \hrule
+    \vspace{0.8em}
+  \end{@twocolumnfalse}
+]
+
+\section{Introduction}
+
+Road transportation forms the backbone of urban economic activity, yet rapid motorization in developing nations has outpaced traffic enforcement infrastructure. According to national road-safety statistics, motorized two-wheelers account for the largest share of urban traffic volume and a disproportionate fraction of fatal head injuries. While statutory mandates require both riders and pillion passengers to wear protective helmets, manual policing at busy intersections is labor-intensive, inconsistent, and incapable of continuous coverage across diverse weather and lighting regimes.
+
+\subsection{Problem Statement}
+Developing a practical, automated traffic surveillance system for heterogeneous urban roads presents five coupled engineering challenges that prior single-purpose systems fail to solve simultaneously:
+\begin{enumerate}
+  \item \textbf{Adverse Weather and Illumination Degradation:} Object detectors trained on clear-weather daytime benchmarks suffer severe recall drops in low-light night scenes, fog-induced contrast attenuation, and rain-streak clutter. Conversely, applying uniform enhancement blindly to clear daytime frames introduces halo artifacts and wastes CPU cycles.
+  \item \textbf{Pedestrian-to-Rider Confusion:} When helmet detectors trained on motorcycle-centric datasets are deployed on wide-angle CCTV footage, walking pedestrians are frequently misclassified as ``Driver With Helmet'' or ``No Helmet,'' producing unacceptable false-alarm rates.
+  \item \textbf{Vehicle Taxonomy Mismatch:} Heterogeneous traffic includes 2-wheelers, 3-wheelers (auto-rickshaws), 4-wheelers (cars, taxis), and 6+ wheelers (buses, trucks). Detectors that only locate motorcycles fail to classify surrounding traffic, whereas generic classifiers trained on crop-level splits suffer from scene leakage.
+  \item \textbf{Single-Frame Occlusion Fragility:} Dense urban intersections exhibit frequent inter-vehicle occlusion, causing frame-to-frame label flickering if wheel-count predictions are not temporally aggregated.
+  \item \textbf{Commodity CPU Latency Constraints:} Municipal roadside deployments rarely possess discrete GPUs. Uncompressed multi-model pipelines exceed 15--20 minutes to process a 30-second video clip on CPU, rendering live demonstrations and practical deployment infeasible.
+\end{enumerate}
+
+\subsection{Motivation}
+Existing Intelligent Transportation Systems (ITS) either rely on costly inductive-loop hardware embedded in road surfaces or deploy isolated deep learning models that assume GPU acceleration. A purely software-based, camera-driven architecture that first classifies scene conditions, tracks all road vehicles, categorizes them by wheel count, and restricts driver/passenger helmet verification strictly to 2-wheelers—all within a 2--3 minute CPU budget for 30-second clips—directly addresses the operational needs of municipal traffic authorities.
+
+\subsection{Objectives}
+The primary objectives of the proposed system are:
+\begin{itemize}
+  \item To design a lightweight scene-classification and adaptive enhancement module capable of distinguishing Day, Night, Fog, and Rain conditions and applying enhancement only when required.
+  \item To establish a track-first vehicle classification workflow that categorizes vehicles into 2-wheeler, 3-wheeler, 4-wheeler, and 6+ wheeler classes using a leakage-free dataset split.
+  \item To enforce strict 2-wheeler gating for granular helmet compliance (distinguishing both driver and passenger helmet status as \textit{Helmet: YES} or \textit{Helmet: NO}) while completely suppressing standalone pedestrian false positives.
+  \item To stabilize predictions under partial occlusion via multi-frame tracking and sliding-window majority voting.
+  \item To compress deployable models through structured pruning, fine-tuning recovery, and INT8 ONNX quantization for fast commodity CPU inference.
+\end{itemize}
+
+\subsection{Key Novelty and Contributions}
+Unlike prior studies that evaluate isolated detectors on clean imagery, this work introduces four cohesive novelties: (i) a 15-feature Random Forest weather/lighting gate that prevents clear-frame degradation; (ii) a \textit{Track $\rightarrow$ Wheel-Classify $\rightarrow$ 2W-Gate $\rightarrow$ Helmet-Check} execution order that structurally eliminates pedestrian false positives; (iii) a source-image-grouped dataset splitting protocol that prevents cross-split scene leakage; and (iv) an explicit pruning-recovery plus INT8 quantization pipeline paired with strided batched inference for real-world CPU deployment.
+
+\section{Literature Survey}
+
+A thorough review of fifteen peer-reviewed studies across vehicle detection, wheel-based classification, helmet compliance, adverse-weather enhancement, tracking, and model compression was conducted to identify established baselines, key evaluation parameters, and persistent research gaps.
+
+Moridani et al.~\cite{moridani2017} proposed a roadway traffic analysis framework combining Kalman filtering with background-subtraction features to count and classify vehicles from CCTV feeds without embedded road sensors. While cost-effective, background subtraction fails under camera jitter, dense shadow overlap, and adverse weather.
+
+Ajitha et al.~\cite{ajitha2021} addressed vehicle model classification using a shallow Convolutional Neural Network (CNN) augmented with Keras synthetic image generation to mitigate class imbalance. Although effective on curated frontal views, shallow CNNs lack multi-scale feature pyramids and degrade under heavy occlusion.
+
+Peng et al.~\cite{peng2014} introduced a binary-coding vehicle classification method extracting boosted binary hash features pooled across spatial resolutions and classified via a spatial-pyramid Support Vector Machine (SVM). Handcrafted binary codes offer low latency but generalize poorly across diverse lighting and viewpoints compared to deep representations.
+
+Gong et al.~\cite{gong2020} tackled low-visibility vehicle detection in thermal imagery using an improved YOLOv3-tiny architecture with k-means anchor clustering and deeper feature layers. However, thermal cameras are expensive and unavailable in standard RGB municipal CCTV networks.
+
+Jo et al.~\cite{jo2018} applied transfer learning with GoogLeNet following Haar-like feature region proposals, achieving 98.3\% classification accuracy on limited vehicle datasets. Haar cascades, however, exhibit high false-positive rates in cluttered urban backgrounds and slow multi-scale scanning.
+
+Chen et al.~\cite{chen2017} designed a CNN operating on normalized $32\times32$ rear-view vehicle patches, reaching 97.88\% accuracy. Restricting inference to rear views limits applicability at multi-directional intersections where vehicles appear from frontal and oblique angles.
+
+Santra et al.~\cite{santra2019} developed a real-time vehicle detection and trajectory estimation scheme from captured video frames, computing PSNR and MSE to assess image quality prior to license-plate localization. Their pipeline lacks explicit weather classification and helmet-compliance analysis.
+
+Ramanathan and Chen~\cite{ramanathan2017} presented a spatio-temporal vehicle tracking, counting, and classification framework incorporating shadow detection and removal. While shadow suppression improves bounding-box stability, their system does not address two-wheeler rider compliance or edge model compression.
+
+Kul et al.~\cite{kul2020} evaluated SVM and CNN classifiers for real-time vehicle type and color recognition in intelligent traffic management systems, demonstrating superior adaptability of CNN features over handcrafted descriptors, though without temporal voting across occluded frames.
+
+Wang et al.~\cite{wang2020} proposed an improved YOLOv3 detector with multi-scale prediction layers and tuned anchor boxes for safety helmet and protective clothing recognition. While improving small-object mAP, their industrial-site framing does not distinguish motorcycle drivers from pillion passengers.
+
+Dahiya et al.~\cite{dahiya2016} automated helmet-violation detection on surveillance videos using background subtraction, object segmentation, and a binary classifier comparing HOG, SIFT, and LBP descriptors. Handcrafted features struggle when riders wear caps, scarves, or overlap in dense traffic.
+
+Soni and Singh~\cite{soni2020} implemented a TensorFlow/Keras CNN pipeline in OpenCV to flag motorcyclists without helmets for automated barrier control. Their binary framing omits multi-class vehicle categorization and degrades in fog or rain.
+
+Rohith et al.~\cite{rohith2019} built a deep learning helmet-detection system for motor vehicle law enforcement, highlighting the need for automated fine generation. However, their architecture evaluates static frames independently without vehicle tracking.
+
+Benyang et al.~\cite{benyang2020} enhanced YOLOv4 with k-means++ anchor clustering and multi-scale training for safety helmet detection, achieving 92.89\% mAP at 15 FPS on GPU hardware. Requiring GPU acceleration restricts deployment at low-cost municipal junctions.
+
+Zhang et al.~\cite{zhang2017} employed web-crawled imagery and Faster R-CNN for helmet-wearing detection in complex industrial environments. Two-stage Faster R-CNN detectors achieve high precision but incur prohibitive CPU latency for real-time video streams.
+
+To synthesize these findings, Table~\ref{tab:lit_survey} compares all fifteen surveyed works across methodology, dataset, reported parameters, and identified drawbacks.
+
+\begin{table*}[t]
+\centering
+\caption{Comparative Summary of Surveyed Literature (15 Studies)}
+\label{tab:lit_survey}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{2.1cm} p{2.7cm} p{2.3cm} p{2.8cm} X}
+\toprule
+\textbf{Author / Ref} & \textbf{Algorithm / Model} & \textbf{Dataset / Source} & \textbf{Key Parameters / Metrics} & \textbf{Identified Drawbacks / Gaps} \\
+\midrule
+Moridani et al.~\cite{moridani2017} & Kalman Filter + Background Subtraction & CCTV Roadway Video & Vehicle count, 4 vehicle classes & Sensitive to shadows, camera jitter, and adverse weather. \\
+Ajitha et al.~\cite{ajitha2021} & Shallow CNN + Keras Augmentation & Multi-view Vehicle Dataset & Classification accuracy, loss curves & Lacks multi-scale detection; vulnerable to occlusion. \\
+Peng et al.~\cite{peng2014} & Boosted Binary Hash + Spatial Pyramid SVM & Video Keyframes & Precision, multi-resolution pooling & Handcrafted features generalize poorly in low light. \\
+Gong et al.~\cite{gong2020} & Improved YOLOv3-tiny + k-means Anchors & Thermal Vehicle Dataset & Real-time FPS, anchor priors & Requires thermal sensors; inapplicable to RGB CCTV. \\
+Jo et al.~\cite{jo2018} & Haar-like Features + GoogLeNet Transfer & Limited Vehicle Dataset & 98.3\% accuracy (+32.6\% vs.\ baseline) & Haar proposals slow and noisy in cluttered intersections. \\
+Chen et al.~\cite{chen2017} & CNN on $32\times32$ Rear-View Patches & Traffic Rear-View Images & 97.88\% accuracy, softmax prob. & Restricted to rear views; fails on oblique/frontal angles. \\
+Santra et al.~\cite{santra2019} & Motion Detection + Plate Localization & Captured Traffic Video & PSNR, MSE, vehicle density & No weather adaptation or two-wheeler helmet analysis. \\
+Ramanathan \& Chen~\cite{ramanathan2017} & Background Sub. + Shadow Removal + Tracking & Urban Surveillance Video & Tracking continuity, vehicle count & No granular helmet check or CPU model compression. \\
+Kul et al.~\cite{kul2020} & SVM vs.\ CNN Classifier & Surveillance Video Crops & Type \& color accuracy, inference time & Single-frame classification flickers under occlusion. \\
+Wang et al.~\cite{wang2020} & Improved YOLOv3 (Multi-Scale) & Industrial Safety Dataset & Higher mAP, real-time FPS & Binary helmet focus; no driver/passenger distinction. \\
+Dahiya et al.~\cite{dahiya2016} & Background Sub. + HOG / SIFT / LBP + SVM & Bike-Rider CCTV Clips & Feature comparison accuracy & Fails under dense rider overlap and varying weather. \\
+Soni \& Singh~\cite{soni2020} & TensorFlow/Keras CNN + OpenCV & Custom Motorcycle Clips & Binary helmet/no-helmet decision & No 2W/4W separation; degrades in fog and rain. \\
+Rohith et al.~\cite{rohith2019} & Deep Learning MVD Classifier & Custom Roadway Images & Helmet violation detection rate & Frame-by-frame only; no temporal ID tracking. \\
+Benyang et al.~\cite{benyang2020} & Improved YOLOv4 + Multi-Scale Training & Construction Site Video & 92.89\% mAP, 15 FPS (GPU) & Dependent on GPU hardware; not CPU-optimized. \\
+Zhang et al.~\cite{zhang2017} & Faster R-CNN (Two-Stage) & Web-Crawled Helmet Data & High detection precision & Two-stage R-CNN too slow for CPU real-time use. \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{Proposed System Architecture}
+
+To overcome the isolated scope, pedestrian false positives, weather sensitivity, and GPU dependence of prior work, we propose a unified four-stage architecture designed for commodity CPU execution.
+
+\subsection{End-to-End Processing Flow}
+As illustrated in Fig.~\ref{fig:flowchart}, the pipeline ingests raw video frames and executes a strictly ordered sequence:
+\begin{enumerate}
+  \item \textbf{Frame Extraction \& Scene Classification:} Every $K$-th frame ($K=15$) is mapped to a 15-dimensional feature vector (luminance mean/std, dark-channel mean, Laplacian variance, log-Laplacian, edge density, FFT high-frequency energy, colorfulness, saturation mean/std, value mean, contrast, bright-pixel ratio, blue/red ratio, and blue/green ratio). A Random Forest classifier predicts one of four conditions: \textit{DAY}, \textit{NIGHT}, \textit{FOG}, or \textit{RAIN}.
+  \item \textbf{Condition-Specific Adaptive Enhancement:} Clear \textit{DAY} frames pass through unmodified (zero overhead). \textit{NIGHT} frames undergo Contrast-Limited Adaptive Histogram Equalization (CLAHE) on the L-channel in LAB space. \textit{FOG} frames undergo Dark Channel Prior (DCP) dehazing with guided-filter transmission refinement. \textit{RAIN} frames undergo DCP dehazing followed by fast Non-Local Means (NLM) denoising.
+  \item \textbf{Vehicle Detection, Tracking \& Wheel Classification:} A COCO-pretrained YOLOv8n detector locates all road vehicles (bicycle, motorcycle, car, bus, truck), merged with any unmatched bike boxes via IoU $< 0.35$. Each vehicle crop is classified into \textit{2-Wheeler}, \textit{3-Wheeler}, \textit{4-Wheeler}, or \textit{6+ Wheeler} using a batched YOLOv8-cls network. Tracks are maintained across frames, and a sliding-window majority vote ($N=15$) stabilizes the wheel-class assignment against transient occlusion.
+  \item \textbf{2-Wheeler-Gated Helmet Compliance:} A fine-tuned 7-class YOLOv8n helmet detector identifies riders (\textit{Driver With Helmet}, \textit{Driver Without Helmet}, \textit{Passenger With Helmet}, \textit{Passenger Without Helmet}, \textit{Driver}, \textit{Passenger}, \textit{Bike}). Crucially, rider detections are associated \textit{exclusively} with tracked \textit{2-Wheeler} bounding boxes (using center containment with a 25\% headroom margin for helmets). All unmatched pedestrian detections are discarded, and each 2-wheeler is annotated cleanly as \textbf{Helmet: YES} or \textbf{Helmet: NO}.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=0.45cm,
+  box/.style={rectangle, rounded corners=2pt, draw=black, thick, text width=5.6cm, align=center, font=\scriptsize, minimum height=0.55cm, fill=gray!8},
+  dec/.style={diamond, aspect=2.4, draw=black, thick, align=center, font=\scriptsize, inner sep=1pt, fill=blue!6},
+  arrow/.style={-{Stealth[length=2mm]}, thick}
+]
+\node[box, fill=yellow!18] (in) {Input Traffic Video Stream};
+\node[box, below=of in] (frame) {Frame Extraction (Stride $S=3$ for CPU Speed)};
+\node[box, below=of frame] (scene) {15-Feature Random Forest Scene Classifier\\(DAY / NIGHT / FOG / RAIN)};
+\node[box, below=of scene] (enh) {Adaptive Enhancement\\(Pass-Through / CLAHE / DCP Dehaze / NLM)};
+\node[box, below=of enh] (det) {Multi-Class Vehicle Detection (YOLOv8n)\\+ Multi-Frame Tracking};
+\node[box, below=of det] (wheel) {Batched Wheel-Count Classification\\(2W / 3W / 4W / 6+W) + Temporal Voting};
+\node[dec, below=0.5cm of wheel] (gate) {Is Track a 2-Wheeler?};
+\node[box, below=0.55cm of gate, fill=green!10] (helm) {Check Driver \& Passenger Helmet Status\\Assign \textbf{Helmet: YES} or \textbf{Helmet: NO}};
+\node[box, below=of helm] (out) {Annotated Output Video (Pedestrians Excluded)};
+
+\draw[arrow] (in) -- (frame);
+\draw[arrow] (frame) -- (scene);
+\draw[arrow] (scene) -- (enh);
+\draw[arrow] (enh) -- (det);
+\draw[arrow] (det) -- (wheel);
+\draw[arrow] (wheel) -- (gate);
+\draw[arrow] (gate) -- node[right, font=\scriptsize] {Yes} (helm);
+\draw[arrow] (helm) -- (out);
+\draw[arrow] (gate.east) -- ++(0.9,0) node[above, font=\scriptsize, midway] {No (3W/4W/6+W)} |- (out.east);
+\end{tikzpicture}
+\caption{End-to-end flowchart of the proposed scene-adaptive, 2-wheeler-gated traffic surveillance pipeline.}
+\label{fig:flowchart}
+\end{figure}
+
+\subsection{Data Flow and Behavioral Modeling}
+To formalize the modular boundaries between preprocessing, detection, tracking, and compliance verification, Fig.~\ref{fig:dfd0} presents the Level-0 Context Diagram, Fig.~\ref{fig:dfd1} depicts the Level-1 Data Flow Diagram (DFD), Fig.~\ref{fig:uml_act} illustrates the runtime decision and gating activity flow across weather conditions and vehicle wheel categories, and Fig.~\ref{fig:uml_seq} details the inter-module message sequence per video frame.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{../../outputs/thesis/dfd_level0.png}
+\caption{Level-0 Context Diagram defining external video inputs, configuration store, and annotated compliance outputs.}
+\label{fig:dfd0}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{../../outputs/thesis/dfd_level1.png}
+\caption{Level-1 Data Flow Diagram showing data exchange between scene classification, enhancement, detection/classification, and temporal tracking.}
+\label{fig:dfd1}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{../../outputs/thesis/uml_activity.png}
+\caption{UML Activity Diagram detailing conditional enhancement branching and 2-wheeler helmet-check gating.}
+\label{fig:uml_act}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{../../outputs/thesis/uml_sequence.png}
+\caption{UML Sequence Diagram illustrating synchronous frame-by-frame invocation across scene classifier, enhancer, detector, wheel classifier, and tracker.}
+\label{fig:uml_seq}
+\end{figure}
+
+\subsection{Mathematical Formulation of Adaptive Enhancement and Voting}
+For fog and rain restoration, the observed hazy image $I(x)$ is modeled via the atmospheric scattering equation:
+\begin{equation}
+  I(x) = J(x)\,t(x) + A\,(1 - t(x)),
+\end{equation}
+where $J(x)$ is the scene radiance, $A$ is the global atmospheric light, and $t(x) = e^{-\beta d(x)}$ is the medium transmission. Using the Dark Channel Prior over a local $15\times15$ patch $\Omega(x)$, the transmission map is estimated as:
+\begin{equation}
+  \tilde{t}(x) = 1 - \omega \min_{y \in \Omega(x)} \left( \min_{c \in \{R,G,B\}} \frac{I^c(y)}{A^c} \right),
+\end{equation}
+with $\omega = 0.95$ to preserve natural depth cues, refined via a guided filter and clamped at $t_{\min} = 0.10$ before recovering $J(x) = \frac{I(x) - A}{\max(t(x), t_{\min})} + A$.
+
+For temporal wheel-count stabilization, let $y_{k,t} \in \{0,1,2,3\}$ denote the single-frame wheel prediction for track $k$ at frame $t$. Over a sliding window of $N=15$ frames, the smoothed track class $\hat{y}_{k,t}$ is computed by majority vote:
+\begin{equation}
+  \hat{y}_{k,t} = \arg\max_{c \in \{0,1,2,3\}} \sum_{i=\max(1, t-N+1)}^{t} \mathbb{I}(y_{k,i} = c),
+\end{equation}
+which suppresses transient single-frame misclassifications caused by partial vehicle occlusion.
+
+\subsection{Unified Taxonomy and Dataset Mapping}
+Table~\ref{tab:taxonomy} defines the unified label taxonomies across the scene-condition, wheel-count, and helmet-compliance stages.
+
+\begin{table}[t]
+\centering
+\caption{Unified Label Taxonomies Across Pipeline Stages}
+\label{tab:taxonomy}
+\footnotesize
+\begin{tabular}{lll}
+\toprule
+\textbf{Stage} & \textbf{Classes} & \textbf{Role in Pipeline} \\
+\midrule
+Scene Classifier & DAY, NIGHT, FOG, RAIN & Gates CLAHE / DCP / NLM \\
+Wheel Classifier & 2W, 3W, 4W, 6+W & Routes 2W tracks to helmet check \\
+Helmet Detector & 7-class Driver/Passenger & Emits \textit{Helmet: YES / NO} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Leakage-Free Dataset and Compression Strategy}
+A common methodological flaw in crop-based vehicle classification is splitting crops randomly into train and validation sets, which leaks identical road backgrounds and lighting from the same photograph across splits. Our methodology enforces \textbf{source-image-grouped splitting} so all crops from a given frame reside strictly in either training or validation. Furthermore, to meet commodity CPU latency targets, trained classifiers undergo structured $L_1$-norm channel pruning (30\% sparsity), brief fine-tuning recovery (3 epochs), dynamic INT8 quantization, and ONNX Runtime export.
+
+\section{Existing vs.\ Proposed Algorithms}
+
+A central requirement of deployable surveillance design is justifying each algorithmic choice against established baselines across accuracy, robustness, and computational cost.
+
+\subsection{Existing Algorithms and Their Limitations}
+\begin{itemize}
+  \item \textbf{YOLOv3 / Faster R-CNN:} Early helmet and vehicle systems~\cite{wang2020,zhang2017} rely on Darknet-53 backbones or two-stage region proposal networks. Faster R-CNN incurs $>800\text{ ms}$/frame on CPU, while YOLOv3 lacks anchor-free decoupled heads and modern mosaic/distribution-focal losses.
+  \item \textbf{Shallow CNNs / Handcrafted SVM:} Classical pipelines~\cite{peng2014,dahiya2016,ajitha2021} extract HOG/LBP or 3--4 layer CNN features on single frames, failing under partial occlusion and cross-domain weather shifts.
+  \item \textbf{Fixed or Absent Preprocessing:} Applying histogram equalization globally degrades clear daytime contrast, whereas omitting enhancement causes detection collapse in fog and night scenes.
+  \item \textbf{Uncompressed FP32 Inference:} Running multiple unpruned FP32 networks sequentially on every frame of a 30 FPS video requires 15--20 minutes for a 30-second clip on CPU.
+\end{itemize}
+
+\subsection{Proposed Algorithmic Stack}
+\begin{itemize}
+  \item \textbf{15-Feature Random Forest + Conditional Enhancement:} Extracts physics-grounded haze, blur, and illumination descriptors in $<3\text{ ms}$ to gate CLAHE, DCP dehazing, and NLM denoising strictly to degraded scenes.
+  \item \textbf{YOLOv8n + YOLOv8-cls (Anchor-Free + Pretrained):} Leverages decoupled anchor-free detection heads for both general road vehicles and 7-class driver/passenger helmet compliance, paired with an ImageNet-pretrained YOLOv8-cls wheel classifier.
+  \item \textbf{Temporal Majority Voting + 2W Gating:} Smooths wheel-class predictions over $N=15$ frames and restricts helmet evaluation to 2-wheeler bounding boxes, eliminating pedestrian false alarms.
+  \item \textbf{Strided Batched Inference + Pruning/INT8 ONNX:} Combines frame striding ($S=3$), batched crop inference, 30\% structured pruning with recovery, and INT8 quantization to achieve $<2\text{ min}$ CPU turnaround per 30-second video.
+\end{itemize}
+
+Table~\ref{tab:existing_vs_proposed} summarizes the parameter-level comparison between existing and proposed approaches, and Table~\ref{tab:hyperparams} lists the exact configuration parameters governing the proposed pipeline.
+
+\begin{table*}[t]
+\centering
+\caption{Parameter Comparison: Existing Approaches vs.\ Proposed System}
+\label{tab:existing_vs_proposed}
+\footnotesize
+\begin{tabularx}{\textwidth}{p{3.0cm} p{5.8cm} X}
+\toprule
+\textbf{System Parameter} & \textbf{Existing Approaches} & \textbf{Proposed System} \\
+\midrule
+Weather / Lighting Adaptation & Absent or fixed global enhancement applied to all frames~\cite{santra2019} & 15-feature Random Forest classifies DAY/NIGHT/FOG/RAIN; conditional CLAHE / DCP / NLM \\
+Vehicle Detection Scope & Single-class motorcycle or rear-view only~\cite{chen2017,soni2020} & Multi-class COCO vehicle detection (2W, 3W, 4W, 6+W) + unmatched bike fusion \\
+Pedestrian Handling & Unfiltered person boxes flagged as riders without helmets & Strict spatial association within tracked 2-wheeler boxes; pedestrians excluded \\
+Helmet Taxonomy & Binary (Helmet / No-Helmet)~\cite{dahiya2016,benyang2020} & 7-class granular taxonomy covering both Driver and Passenger (\textit{Helmet: YES / NO}) \\
+Dataset Split Hygiene & Random crop-level split (scene leakage)~\cite{ajitha2021} & Source-image-grouped split preventing train/val background leakage \\
+Occlusion Robustness & Single-frame prediction prone to label flicker~\cite{kul2020} & Multi-frame tracking + sliding-window majority voting ($N=15$ frames) \\
+Deployment Hardware & GPU-dependent (YOLOv4 / Faster R-CNN)~\cite{benyang2020,zhang2017} & CPU-optimized via batched crops, frame striding, 30\% pruning + INT8 ONNX \\
+30-Sec Video Latency & 15--20 min on CPU (unoptimized multi-model) & $<2$ min on commodity CPU ($\sim$8.5 FPS effective throughput) \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\begin{table}[t]
+\centering
+\caption{Core Configuration Parameters of Proposed Architecture}
+\label{tab:hyperparams}
+\footnotesize
+\begin{tabular}{ll}
+\toprule
+\textbf{Module / Parameter} & \textbf{Configured Value} \\
+\midrule
+Scene Classifier & 15-feature Random Forest (stride 15) \\
+CLAHE (Night) & Clip limit $= 3.0$, tile grid $= 8\times8$ \\
+DCP Dehaze (Fog/Rain) & $\omega = 0.95$, patch $= 15$, $t_{\min} = 0.10$ \\
+NLM Denoise (Rain) & Luminance strength $h = 7$ \\
+Vehicle Detector & YOLOv8n (COCO 1,2,3,5,7), $\text{imgsz}=416$ \\
+Helmet Detector & 7-class YOLOv8n, $\text{imgsz}=640$, $\text{conf}=0.35$ \\
+Wheel Classifier & YOLOv8-cls, $\text{imgsz}=128$, 4 classes \\
+Temporal Vote Window & $N = 15$ frames \\
+Pruning / Quantization & 30\% structured sparsity + INT8 ONNX \\
+Runtime Stride & Frame stride $= 3$, target CPU execution \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Conclusion}
+
+This paper formulated the key operational bottlenecks in automated urban traffic surveillance---adverse-weather degradation, pedestrian false positives, crop-split leakage, single-frame occlusion flicker, and prohibitive CPU runtime---and synthesized fifteen prior studies into a structured comparative taxonomy. To resolve these gaps simultaneously, we proposed a modular, CPU-first architecture combining a 15-feature Random Forest weather gate, condition-specific image enhancement, multi-class vehicle tracking with temporal wheel-count voting, strict 2-wheeler-gated driver/passenger helmet verification, and pruning-plus-INT8 model compression. By aligning every algorithmic stage with commodity hardware constraints, the proposed design bridges the gap between laboratory accuracy and practical municipal deployment.
+
+\begin{thebibliography}{15}
+\footnotesize
+\bibitem{moridani2017} A. K. Moridani, S. H. Fakhrmoosavy, and M. K. Moridani, ``Vehicle detection and tracking in roadway traffic analysis using Kalman filter and features,'' \textit{Civil Engineering Journal}, vol.~3, no.~11, pp.~1029--1035, 2017.
+\bibitem{ajitha2021} P. Ajitha, S. Jeyakumar, Y. N. Krishna, and A. Sivasangari, ``Vehicle model classification using deep learning,'' in \textit{Proc. 5th Int. Conf. Trends in Electronics and Informatics (ICOEI)}, IEEE, 2021.
+\bibitem{peng2014} Y. Peng, Y. Yan, W. Zhu, and J. Zhao, ``Binary coding based vehicle image classification,'' in \textit{Proc. 12th Int. Conf. Signal Processing (ICSP)}, IEEE, 2014, pp.~918--921.
+\bibitem{gong2020} J. Gong, J. Zhao, F. Li, and H. Zhang, ``Vehicle detection in thermal images with an improved YOLOv3-tiny,'' in \textit{Proc. IEEE Int. Conf. Power, Intelligent Computing and Systems (ICPICS)}, 2020, pp.~253--256.
+\bibitem{jo2018} S. Y. Jo, N. Ahn, Y. Lee, and S.-J. Kang, ``Transfer learning-based vehicle classification,'' in \textit{Proc. Int. SoC Design Conf. (ISOCC)}, IEEE, 2018.
+\bibitem{chen2017} Y. Chen, W. Zhu, and D. Yao, ``Vehicle type classification based on convolutional neural network,'' in \textit{Proc. Chinese Automation Congress (CAC)}, IEEE, 2017.
+\bibitem{santra2019} S. Santra, S. Roy, P. Sardar, and A. Deyasi, ``Real-time vehicle detection from captured images,'' in \textit{Proc. Int. Conf. Opto-Electronics and Applied Optics (Optronix)}, IEEE, 2019, pp.~1--4.
+\bibitem{ramanathan2017} A. Ramanathan and M. Chen, ``Spatiotemporal vehicle tracking, counting and classification,'' in \textit{Proc. 3rd Int. Conf. Multimedia Big Data (BigMM)}, IEEE, 2017.
+\bibitem{kul2020} S. Kul, S. Eken, and A. Sayar, ``Performance evaluation of support vector machine and convolutional neural network algorithms in real time vehicle type and color classification,'' \textit{Evolutionary Intelligence}, vol.~13, no.~1, pp.~83--91, 2020.
+\bibitem{wang2020} X. Wang, D. Niu, and P. Luo, ``A safety helmet and protective clothing detection method based on improved-YOLO v3,'' in \textit{Proc. Chinese Automation Congress (CAC)}, IEEE, 2020.
+\bibitem{dahiya2016} K. Dahiya, D. Singh, and C. K. Mohan, ``Automatic detection of bike-riders without helmet using surveillance videos in real-time,'' in \textit{Proc. Int. Joint Conf. Neural Networks (IJCNN)}, IEEE, 2016.
+\bibitem{soni2020} A. Soni and A. P. Singh, ``Automatic motorcyclist helmet rule violation detection using TensorFlow \& Keras in OpenCV,'' in \textit{Proc. IEEE Int. Students' Conf. Electrical, Electronics and Computer Science}, 2020.
+\bibitem{rohith2019} C. A. Rohith, S. A. Nair, P. S. Nair, and S. Alphonsa, ``An efficient helmet detection for MVD using deep learning,'' in \textit{Proc. 3rd Int. Conf. Trends in Electronics and Informatics (ICOEI)}, IEEE, 2019.
+\bibitem{benyang2020} D. Benyang, L. Xiaochun, and Y. Miao, ``Safety helmet detection method based on YOLO v4,'' in \textit{Proc. 16th Int. Conf. Computational Intelligence and Security (CIS)}, IEEE, 2020, pp.~155--158.
+\bibitem{zhang2017} W. Zhang, C. Yang, and J. Li, ``Safety helmet wearing detection based on image processing and deep learning,'' in \textit{Proc. 9th Int. Conf. Advanced Computational Intelligence (ICACI)}, IEEE, 2017, pp.~201--205.
+\end{thebibliography}
+
+\end{document}

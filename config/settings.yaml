@@ -74,7 +74,7 @@ vehicle_detector:
   weights: "yolov8n.pt"                 # COCO detector for all road vehicles
   conf_threshold: 0.35
   iou_threshold: 0.5
-  imgsz: 640
+  imgsz: 416
   coco_vehicle_classes: [1, 2, 3, 5, 7] # bicycle, car, motorcycle, bus, truck
 
 helmet_detector:
@@ -138,6 +138,7 @@ tracker:
   vote_window: 15                       # frames used for wheel-count voting
 
 reid:
+  enabled: false                        # enable for multi-camera ReID
   model_name: "osnet_x0_25"             # lightweight OSNet for CPU
   weights: "weights/osnet_x0_25.pth"
   match_threshold: 0.55                 # cosine distance for cross-cam match
@@ -178,6 +179,7 @@ optimization:
 runtime:
   device: "cpu"
   target_fps: 15
+  frame_stride: 3                       # process every Nth frame for <2 min / 30s video
+  scene_stride: 15                      # re-classify weather/lighting every N frames
   save_annotated: true
   show_window: false                    # set true for local cv2.imshow preview
-  show_risk_banner: false               # focus video on wheel class + Helmet Yes/No
