@@ -13,7 +13,7 @@
 \usepackage{titlesec}
 \usepackage{url}
 \usepackage{float}
-\usepackage[section]{placeins}
+\usepackage{placeins}
 
 % IEEE-style section & subsection headings
 \renewcommand{\thesection}{\Roman{section}}
@@ -293,32 +293,39 @@ Helmet Detector & 7-class Driver / Passenger & Emits \textit{Helmet: YES / NO} \
 \end{tabularx}
 \end{table}
 
+\subsection{15-Feature Scene Descriptor Design}
+To classify weather and lighting conditions in under $3\text{ ms}$ per frame without a deep backbone, the scene classifier extracts fifteen complementary descriptors spanning four physical cues, summarized in Table~\ref{tab:scene_feats}. Combining global brightness, dark-channel haze density, edge sharpness, and spectral ratios allows the Random Forest to separate clear daytime frames from low-light night, washed-out fog, and rain-streaked scenes.
+
+\begin{table}[htbp]
+\centering
+\caption{Fifteen Scene-Classification Features Grouped by Physical Cue}
+\label{tab:scene_feats}
+\footnotesize
+\begin{tabularx}{\columnwidth}{p{2.1cm} X}
+\toprule
+\textbf{Cue Group} & \textbf{Extracted Features} \\
+\midrule
+Illumination & Luminance mean, luminance std, value mean, bright-pixel ratio \\
+Haze / Fog & Dark-channel mean, contrast, saturation mean, saturation std \\
+Texture / Blur & Laplacian variance, log-Laplacian, edge density, FFT high-freq.\ energy \\
+Color Cast & Colorfulness, blue/red ratio, blue/green ratio \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
 \subsection{Leakage-Free Dataset and Compression Strategy}
-A common methodological flaw in crop-based vehicle classification is splitting crops randomly into train and validation sets, which leaks identical road backgrounds and lighting from the same photograph across splits. Our methodology enforces \textbf{source-image-grouped splitting} so all crops from a given frame reside strictly in either training or validation. Furthermore, to meet commodity CPU latency targets, trained classifiers undergo structured $L_1$-norm channel pruning (30\% sparsity), brief fine-tuning recovery (3 epochs), dynamic INT8 quantization, and ONNX Runtime export.
+A common methodological flaw in crop-based vehicle classification is splitting crops randomly into train and validation sets, which leaks identical road backgrounds and lighting from the same photograph across splits. Our methodology enforces \textbf{source-image-grouped splitting} so all crops from a given frame reside strictly in either training or validation. Furthermore, to meet commodity CPU latency targets, trained classifiers undergo a four-step compression workflow: (1) structured $L_1$-norm channel pruning at 30\% sparsity to remove entire convolutional filters rather than unstructured weights; (2) 3-epoch fine-tuning recovery to restore accuracy lost during pruning; (3) dynamic INT8 post-training quantization of linear and convolutional layers; and (4) ONNX Runtime graph export for vectorized CPU execution.
+
+\subsection{2-Wheeler Spatial Gating Criterion}
+To guarantee that standalone pedestrians are never flagged as motorcycle riders, a detected rider bounding box $b_r = (x_1^r, y_1^r, x_2^r, y_2^r)$ is associated with a tracked 2-wheeler bounding box $b_v = (x_1^v, y_1^v, x_2^v, y_2^v)$ if and only if its center $(c_x^r, c_y^r)$ satisfies:
+\begin{equation}
+  x_1^v - 0.10\,w_v \le c_x^r \le x_2^v + 0.10\,w_v, \quad y_1^v - 0.25\,h_v \le c_y^r \le y_2^v,
+\end{equation}
+where $w_v = x_2^v - x_1^v$ and $h_v = y_2^v - y_1^v$. The 25\% upper vertical margin accommodates helmeted heads extending slightly above the motorcycle frame while rejecting crossing pedestrians elsewhere in the scene.
 
 \section{Existing vs.\ Proposed Algorithms}
 
-A central requirement of deployable surveillance design is justifying each algorithmic choice against established baselines across accuracy, robustness, and computational cost.
-
-\subsection{Existing Algorithms and Their Limitations}
-\begin{itemize}
-  \item \textbf{YOLOv3 / Faster R-CNN:} Early helmet and vehicle systems~\cite{wang2020,zhang2017} rely on Darknet-53 backbones or two-stage region proposal networks. Faster R-CNN incurs $>800\text{ ms}$/frame on CPU, while YOLOv3 lacks anchor-free decoupled heads and modern mosaic/distribution-focal losses.
-  \item \textbf{Shallow CNNs / Handcrafted SVM:} Classical pipelines~\cite{peng2014,dahiya2016,ajitha2021} extract HOG/LBP or 3--4 layer CNN features on single frames, failing under partial occlusion and cross-domain weather shifts.
-  \item \textbf{Fixed or Absent Preprocessing:} Applying histogram equalization globally degrades clear daytime contrast, whereas omitting enhancement causes detection collapse in fog and night scenes.
-  \item \textbf{Uncompressed FP32 Inference:} Running multiple unpruned FP32 networks sequentially on every frame of a 30 FPS video requires 15--20 minutes for a 30-second clip on CPU.
-\end{itemize}
-
-\subsection{Proposed Algorithmic Stack}
-\begin{itemize}
-  \item \textbf{15-Feature Random Forest + Conditional Enhancement:} Extracts physics-grounded haze, blur, and illumination descriptors in $<3\text{ ms}$ to gate CLAHE, DCP dehazing, and NLM denoising strictly to degraded scenes.
-  \item \textbf{YOLOv8n + YOLOv8-cls (Anchor-Free + Pretrained):} Leverages decoupled anchor-free detection heads for both general road vehicles and 7-class driver/passenger helmet compliance, paired with an ImageNet-pretrained YOLOv8-cls wheel classifier.
-  \item \textbf{Temporal Majority Voting + 2W Gating:} Smooths wheel-class predictions over $N=15$ frames and restricts helmet evaluation to 2-wheeler bounding boxes, eliminating pedestrian false alarms.
-  \item \textbf{Strided Batched Inference + Pruning/INT8 ONNX:} Combines frame striding ($S=3$), batched crop inference, 30\% structured pruning with recovery, and INT8 quantization to achieve $<2\text{ min}$ CPU turnaround per 30-second video.
-\end{itemize}
-
-From a computational complexity standpoint, let $D_{\text{veh}}$ and $D_{\text{helm}}$ denote the per-frame costs of vehicle and helmet detection, $C_{\text{wheel}}$ the per-crop wheel-classification cost, and $M$ the number of detected vehicles per frame. Unbatched per-frame execution incurs $O(T \cdot (D_{\text{veh}} + D_{\text{helm}} + M \cdot C_{\text{wheel}}))$ over $T$ frames. By applying stride $S=3$, batched crop inference, and conditional enhancement skipping clear daytime frames, the effective CPU workload drops by roughly $3\times$ without sacrificing track continuity or visual label readability.
-
-Table~\ref{tab:existing_vs_proposed} summarizes the parameter-level comparison between existing and proposed approaches, and Table~\ref{tab:hyperparams} lists the exact configuration parameters governing the proposed pipeline.
+A central requirement of deployable surveillance design is justifying each algorithmic choice against established baselines across accuracy, robustness, and computational cost. Table~\ref{tab:existing_vs_proposed} summarizes the parameter-level comparison between existing and proposed approaches, and Table~\ref{tab:hyperparams} lists the exact configuration parameters governing the proposed pipeline.
 
 \begin{table*}[t]
 \centering
@@ -341,12 +348,12 @@ Deployment Hardware & GPU-dependent (YOLOv4 / Faster R-CNN)~\cite{benyang2020,zh
 \end{tabularx}
 \end{table*}
 
-\begin{table}[t]
+\begin{table}[htbp]
 \centering
 \caption{Core Configuration Parameters of Proposed Architecture}
 \label{tab:hyperparams}
 \footnotesize
-\begin{tabular}{ll}
+\begin{tabularx}{\columnwidth}{p{2.9cm} X}
 \toprule
 \textbf{Module / Parameter} & \textbf{Configured Value} \\
 \midrule
@@ -361,8 +368,26 @@ Temporal Vote Window & $N = 15$ frames \\
 Pruning / Quantization & 30\% structured sparsity + INT8 ONNX \\
 Runtime Stride & Frame stride $= 3$, target CPU execution \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
+
+\subsection{Existing Algorithms and Their Limitations}
+\begin{itemize}
+  \item \textbf{YOLOv3 / Faster R-CNN:} Early helmet and vehicle systems~\cite{wang2020,zhang2017} rely on Darknet-53 backbones or two-stage region proposal networks. Faster R-CNN incurs $>800\text{ ms}$/frame on CPU, while YOLOv3 lacks anchor-free decoupled heads and modern mosaic/distribution-focal losses.
+  \item \textbf{Shallow CNNs / Handcrafted SVM:} Classical pipelines~\cite{peng2014,dahiya2016,ajitha2021} extract HOG/LBP or 3--4 layer CNN features on single frames, failing under partial occlusion and cross-domain weather shifts.
+  \item \textbf{Fixed or Absent Preprocessing:} Applying histogram equalization globally degrades clear daytime contrast, whereas omitting enhancement causes detection collapse in fog and night scenes.
+  \item \textbf{Uncompressed FP32 Inference:} Running multiple unpruned FP32 networks sequentially on every frame of a 30 FPS video requires 15--20 minutes for a 30-second clip on CPU.
+\end{itemize}
+
+\subsection{Proposed Algorithmic Stack}
+\begin{itemize}
+  \item \textbf{15-Feature Random Forest + Conditional Enhancement:} Extracts physics-grounded haze, blur, and illumination descriptors in $<3\text{ ms}$ to gate CLAHE, DCP dehazing, and NLM denoising strictly to degraded scenes.
+  \item \textbf{YOLOv8n + YOLOv8-cls (Anchor-Free + Pretrained):} Leverages decoupled anchor-free detection heads for both general road vehicles and 7-class driver/passenger helmet compliance, paired with an ImageNet-pretrained YOLOv8-cls wheel classifier.
+  \item \textbf{Temporal Majority Voting + 2W Gating:} Smooths wheel-class predictions over $N=15$ frames and restricts helmet evaluation to 2-wheeler bounding boxes, eliminating pedestrian false alarms.
+  \item \textbf{Strided Batched Inference + Pruning/INT8 ONNX:} Combines frame striding ($S=3$), batched crop inference, 30\% structured pruning with recovery, and INT8 quantization to achieve $<2\text{ min}$ CPU turnaround per 30-second video.
+\end{itemize}
+
+From a computational complexity standpoint, let $D_{\text{veh}}$ and $D_{\text{helm}}$ denote the per-frame costs of vehicle and helmet detection, $C_{\text{wheel}}$ the per-crop wheel-classification cost, and $M$ the number of detected vehicles per frame. Unbatched per-frame execution incurs $O(T \cdot (D_{\text{veh}} + D_{\text{helm}} + M \cdot C_{\text{wheel}}))$ over $T$ frames. By applying stride $S=3$, batched crop inference, and conditional enhancement skipping clear daytime frames, the effective CPU workload drops by roughly $3\times$ without sacrificing track continuity or visual label readability.
 
 \FloatBarrier
 \section{Conclusion}
