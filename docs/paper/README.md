@@ -1,31 +1,18 @@
-# Research Paper
+# IEEE Research Papers
 
-`paper.pdf` — generic two-column academic format, built by
-`scripts/build_research_paper.py` directly from `results/phase*/*.json`
-(the same tracked files used by every other report in this project).
+Two standalone 7-page IEEE two-column papers are maintained in `docs/paper/`:
+
+1. **`paper1_proposed_system.pdf`** ([`paper1_proposed_system.tex`](paper1_proposed_system.tex)) — Problem statement, 15-paper literature survey with parameter comparison table, proposed 4-stage architecture, TikZ flowcharts/DFD/UML diagrams, mathematical formulations, and existing vs. proposed algorithm comparison.
+2. **`paper2_results_conclusion.pdf`** ([`paper2_results_conclusion.tex`](paper2_results_conclusion.tex)) — Experimental setup, scene classification & enhancement results, leakage-free wheel-count benchmark, 7-class helmet AP@50, 22,480-crop occlusion ablation, INT8 ONNX compression, 30-second CPU runtime speedup, literature comparison, error analysis, and conclusion.
 
 ## Rebuilding
 
 ```bash
-python scripts/build_research_paper.py
+cd docs/paper
+pdflatex -interaction=nonstopmode paper1_proposed_system.tex
+pdflatex -interaction=nonstopmode paper1_proposed_system.tex
+pdflatex -interaction=nonstopmode paper2_results_conclusion.tex
+pdflatex -interaction=nonstopmode paper2_results_conclusion.tex
 ```
 
-## Retargeting for a specific venue
-
-The current layout (A4, two-column, Helvetica 9.3pt) is generic. To target a
-specific venue (IEEE, ACM, a conference's own LaTeX template, etc.):
-
-1. Update page size and margins to the venue's template (most use US Letter,
-   ~1.9cm/0.75in margins, Times 10pt).
-2. Swap the citation style if the venue mandates a specific format (current
-   references are numbered IEEE-style).
-3. Check the venue's page limit — the paper currently runs to a compact
-   5 pages including 6 figures and 4 tables; expand or trim sections in
-   `scripts/build_research_paper.py` accordingly.
-4. If the venue requires a LaTeX submission rather than a camera-ready PDF,
-   this script's structure (title/abstract → 7 sections → references) maps
-   directly onto a standard `article`/`IEEEtran` class; the prose can be
-   copied in directly since it contains no PDF-specific formatting.
-
-All reported numbers are sourced from `results/phase1..4/*.json` — retarget
-formatting, not content, unless new experiments are run.
+All reported numbers are sourced directly from `results/phase1..4/*.json` and measured CPU video benchmarks.

@@ -140,8 +140,12 @@ python main.py --source 0 --show
 ```
 
 Annotated output is written to `outputs/annotated.mp4`. Each frame is
-scene-classified, enhanced, run through helmet and wheel models, tracked, ReID'd,
-and scored for risk (LOW / MEDIUM / HIGH banner).
+scene-classified, conditionally enhanced, run through multi-class vehicle
+detection and batched wheel classification, tracked with temporal voting, and
+checked for driver/passenger helmet compliance (`Helmet: YES / NO`) strictly
+within 2-wheeler tracks (standalone pedestrians are excluded). With default
+`frame_stride: 3` and `vehicle_detector.imgsz: 416`, a 30-second (900-frame)
+video completes in under 2 minutes on CPU.
 
 ## 6. Reproducing the reports
 
@@ -189,7 +193,7 @@ suite also runs on a fresh clone and in CI.
 ```
 config/settings.yaml     single source of truth for paths, thresholds, classes
 src/preprocessing/       scene classification + adaptive enhancement (Phase 1)
-src/models/              helmet detector, wheel classifiers, CSPNeXt (Phase 2)
+src/models/              vehicle detector, helmet detector, wheel classifiers, CSPNeXt (Phase 2)
 src/tracking/            DeepSORT, OSNet ReID, UA-DETRAC loader (Phase 3)
 src/analytics/           risk indexer, demographics (Phase 3)
 src/optimization/        pruning, quantization, ONNX export (Phase 4)

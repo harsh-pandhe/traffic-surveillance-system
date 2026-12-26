@@ -4,11 +4,11 @@
 
 # Adaptive Spatio-Temporal Traffic Surveillance
 
-Granular Helmet Compliance · Multi-Frame Wheel-Count Classification · Real-Time Risk Indexing.
+Scene-Adaptive Vehicle Classification · Two-Wheeler-Gated Driver & Passenger Helmet Compliance (`Helmet: YES / NO`) · Commodity CPU Execution (< 2 min per 30s video).
 
 CPU-optimized, modular Python pipeline. All results below are measured on real
-data and tracked in `results/`, not hand-entered — the report PDFs and this
-README are generated from the same JSON files, so numbers cannot drift.
+data and tracked in `results/`, not hand-entered — the papers, report PDFs, and
+this README are generated from the same JSON files, so numbers cannot drift.
 
 ## Results at a glance
 
@@ -16,24 +16,27 @@ README are generated from the same JSON files, so numbers cannot drift.
 |---|---|---|
 | 1 — Scene &amp; preprocessing | Learned scene classifier: **0.79** 4-class accuracy (rules: 0.49) | [Phase1_Report.pdf](docs/Phase1_Report.pdf) |
 | 2 — Detection models | Wheel-count: SmallCNN 0.787 / RTMDet-CSPNeXt 0.695 / **YOLOv8-cls 0.861** (leak-free split). Helmet: **mAP@50 0.764** (held-out test) | [Phase2_Report.pdf](docs/Phase2_Report.pdf) |
-| 3 — Tracking &amp; analytics | Multi-frame voting: **91.4% fewer prediction flips**. ReID: Rank-1 0.310 (off-the-shelf). Risk rules validated on 10,006 real motorcycle tracks | [Phase3_Report.pdf](docs/Phase3_Report.pdf) |
-| 4 — Optimization | Pruning collapses accuracy without fine-tuning (0.31 retention) — fine-tuned recovery restores it (0.98) — then ONNX INT8 shrinks models **3.8–3.9×** at no further cost | [Phase4_Report.pdf](docs/Phase4_Report.pdf) |
+| 3 — Tracking &amp; gating | Multi-frame voting: **91.4% fewer prediction flips** across 22,480 crops. Strict 2-wheeler gating eliminates pedestrian false positives | [Phase3_Report.pdf](docs/Phase3_Report.pdf) |
+| 4 — Optimization | Pruning collapses accuracy without fine-tuning (0.31 retention) — fine-tuned recovery restores it (0.98) — then ONNX INT8 shrinks models **3.8–3.9×**; strided batched inference runs 30s video in **106.4s (8.46 FPS)** on CPU | [Phase4_Report.pdf](docs/Phase4_Report.pdf) |
 
 Full step-by-step reproduction: **[docs/HOW_TO_RUN.md](docs/HOW_TO_RUN.md)**.
+
+## IEEE Papers
+
+- **[docs/paper/paper1_proposed_system.pdf](docs/paper/paper1_proposed_system.pdf)** — *Survey & Proposed Architecture* (7 pages, IEEE two-column: 15-paper literature survey, comparison tables, flowcharts, DFD/UML diagrams, existing vs. proposed algorithms)
+- **[docs/paper/paper2_results_conclusion.pdf](docs/paper/paper2_results_conclusion.pdf)** — *Implementation & Empirical Evaluation* (7 pages, IEEE two-column: dataset splits, scene/wheel/helmet benchmarks, occlusion ablation, INT8 quantization, 30s CPU runtime, comparative analysis, conclusion)
 
 ## Pipeline (per frame)
 
 | # | Stage | Module | Output |
 |---|-------|--------|--------|
-| 1 | Scene classify | `src/preprocessing/scene_classifier_ml.py` | DAY / NIGHT / FOG / RAIN |
-| 2 | Adaptive enhance | `src/preprocessing/enhancements.py` | CLAHE / DCP dehaze / denoise |
-| 3 | Helmet compliance | `src/models/helmet_detector.py` | 7-class YOLOv8 detections |
-| 4 | Wheel classify | `src/models/benchmark_classifier.py` | 2/3/4/6+ wheeler (CNN vs RTMDet vs YOLO) |
-| 5 | Track + vote | `src/tracking/deepsort_tracker.py` | stable IDs, temporal wheel vote |
-| 6 | Cross-cam ReID | `src/tracking/multi_camera_reid.py` | OSNet global IDs |
-| 7 | Demographics | `src/analytics/demographics.py` | age group + gender (process-isolated) |
-| 8 | Risk index | `src/analytics/risk_indexer.py` | LOW / MEDIUM / HIGH banner |
-| 9 | Optimize (offline) | `src/optimization/model_quantizer.py` | prune + fine-tune + INT8 + ONNX |
+| 1 | Scene classify | `src/preprocessing/scene_classifier_ml.py` | DAY / NIGHT / FOG / RAIN (every `scene_stride` frames) |
+| 2 | Adaptive enhance | `src/preprocessing/enhancements.py` | Pass-through / CLAHE / DCP dehaze / NLM denoise |
+| 3 | Vehicle detect | `src/models/vehicle_detector.py` | All road vehicles (2W, 3W, 4W, 6+W) + bike fusion |
+| 4 | Wheel classify | `src/models/benchmark_classifier.py` | Batched 2/3/4/6+ wheeler classification (YOLOv8-cls) |
+| 5 | Track + vote | `src/tracking/deepsort_tracker.py` | Vehicle IDs + 15-frame temporal wheel majority vote |
+| 6 | 2W-gated helmet check | `src/models/helmet_detector.py` | Driver & passenger `Helmet: YES / NO` (2-wheelers only; pedestrians excluded) |
+| 7 | Optimize (offline) | `src/optimization/model_quantizer.py` | 30% structured pruning + fine-tune + INT8 ONNX |
 
 ## Install
 
@@ -79,19 +82,12 @@ Retrain any of these with the scripts in `scripts/` — see
 ## Run
 
 ```bash
-python main.py --source data/raw/clip.mp4 --camera cam_A   # process a clip
+python main.py --source data/raw/clip.mp4                    # process a clip (< 2 min per 30s on CPU)
 python main.py --source 0 --show                           # live webcam
 python main.py --optimize                                  # Phase 4 prune+quantize+export
-python scripts/run_demographics.py                         # offline demographics (see below)
 ```
 
-Annotated video → `outputs/annotated.mp4`.
-
-> **Demographics runs in a separate process.** On hardware where torch's CUDA
-> build outpaces the installed driver, loading torch and TensorFlow together
-> segfaults — confirmed and worked around here (see `docs/PHASE3.md`). The
-> live pipeline queues face crops; `scripts/run_demographics.py` processes
-> them afterward. This is a deliberate architectural choice, not a bug.
+Annotated video → `outputs/annotated.mp4` (shows vehicle wheel class + `Helmet: YES / NO` on 2-wheelers, with standalone pedestrians excluded).
 
 ## Tests
 
@@ -105,19 +101,8 @@ DeepSORT/OSNet fallbacks. Runs in CI on every push (`.github/workflows/tests.yml
 
 ## Config
 
-Everything (paths, thresholds, weights, risk weights) lives in
+Everything (paths, thresholds, weights, stride settings) lives in
 `config/settings.yaml`. No hard-coded constants in code.
-
-## Risk model
-
-```
-R = w1·WheelViolation + w2·HelmetMisuse + w3·(Riders>2) + w4·WrongWay
-LOW: R<3   MEDIUM: 3≤R<6   HIGH: R≥6
-```
-
-Validated against 10,006 real motorcycle tracks (HELMET dataset) — see
-[docs/PHASE3.md](docs/PHASE3.md) for the calibration finding (HIGH never
-triggers from helmet-misuse + overload alone; a policy question, not a bug).
 
 ## Metrics
 
